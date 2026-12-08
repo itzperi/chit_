@@ -78,21 +78,18 @@ export const WinnerModal: React.FC<WinnerModalProps> = ({
               }}
             />
 
-            {/* Top Info Strip */}
+            {/* Top Brand Strip */}
             <div className="relative flex flex-wrap items-center justify-between gap-2 px-6 sm:px-10 py-5 border-b border-white/10">
               <div className="flex items-center gap-3">
                 <Award className="w-6 h-6 text-amber-400 shrink-0" />
                 <div>
                   <div className="text-xs sm:text-sm font-semibold text-emerald-300">
-                    Panasuna Chit Funds · {winnerRecord.monthLabel}
+                    Chakkaravarthy Finance · Maharaaja Finance · Prince Finance
                   </div>
                   <h2 id="winner-dialog-title" className="font-display text-base sm:text-lg font-bold text-white">
                     {winnerRecord.prizeCategoryLabel}
                   </h2>
                 </div>
-              </div>
-              <div className="font-mono text-xs sm:text-sm font-semibold text-amber-300 tabular-nums">
-                {winnerRecord.roundResult}
               </div>
             </div>
 
@@ -132,25 +129,26 @@ export const WinnerModal: React.FC<WinnerModalProps> = ({
                 </div>
               </motion.div>
 
-              {/* Category, Month & Status Metadata */}
+              {/* Show ONLY Month and Paid Status after result */}
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 transition={{ delay: 0.36, duration: 0.25 }}
-                className="flex flex-wrap items-center justify-center gap-3 text-xs sm:text-sm text-slate-300 mt-6 tabular-nums"
+                className="flex flex-wrap items-center justify-center gap-4 text-sm sm:text-base text-slate-200 mt-6 tabular-nums"
               >
-                <span className="font-semibold text-emerald-300">
-                  {winnerRecord.prizeCategoryLabel}
+                <span>
+                  Month: <strong className="text-white">{winnerRecord.monthLabel}</strong>
                 </span>
                 <span aria-hidden="true" className="text-slate-600">·</span>
-                <span>Month: {winnerRecord.monthLabel}</span>
-                <span aria-hidden="true" className="text-slate-600">·</span>
-                <span>{winnerRecord.present ? 'Present' : 'Not Present'}</span>
-                <span aria-hidden="true" className="text-slate-600">·</span>
-                <span>Paid Verified</span>
+                <span>
+                  Paid Status:{' '}
+                  <strong className={winnerRecord.paid ? 'text-emerald-300' : 'text-rose-300'}>
+                    {winnerRecord.paid ? 'Paid' : 'Not Paid'}
+                  </strong>
+                </span>
               </motion.div>
 
-              {/* Single Mandatory Button: Remove & Continue */}
+              {/* Remove & Continue */}
               <div className="mt-10 w-full max-w-sm">
                 <button
                   type="button"

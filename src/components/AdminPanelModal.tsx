@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
+  Check,
   CheckCircle2,
   Clock,
   Download,
@@ -9,8 +10,10 @@ import {
   LogOut,
   Plus,
   RotateCcw,
+  Save,
   ShieldCheck,
   Trash2,
+  Undo2,
   Upload,
   UserCheck,
   UserMinus,
@@ -47,21 +50,23 @@ interface AdminPanelModalProps {
   onLogout: () => void;
   onClose: () => void;
   config: ChitConfig;
-  onUpdateConfig: (next: ChitConfig) => void;
   activeMonthKey: string;
   onChangeMonthKey: (monthKey: string) => void;
   monthLabel: string;
   roundTargets: RoundTargets;
-  onUpdateRoundTargets: (next: RoundTargets) => void;
   allMembers: ChitMember[];
   winners: DrawWinner[];
-  onTogglePaid: (memberId: string) => void;
-  onTogglePresent: (memberId: string) => void;
-  onBulkMarkPresent: (chitNumbers: string[]) => void;
-  onAddMember: (chitNo: string, name: string, paid: boolean, present: boolean) => void;
-  onDeleteMember: (memberId: string) => void;
+  stagedExcelBatch: { members: ChitMember[]; fileName: string } | null;
+  onClearStagedExcel: () => void;
   onOpenExcelUpload: () => void;
-  onResetToSample: () => void;
+  onResetToSampleDraft: () => ChitMember[];
+  onSaveAdminChanges: (payload: {
+    config: ChitConfig;
+    roundTargets: RoundTargets;
+    members: ChitMember[];
+    uploadedFileName?: string;
+  }) => void;
+  onDeleteLastDraw: () => void;
 }
 
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
@@ -71,26 +76,31 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   onLogout,
   onClose,
   config,
-  onUpdateConfig,
   activeMonthKey,
   onChangeMonthKey,
   monthLabel,
   roundTargets,
-  onUpdateRoundTargets,
   allMembers,
   winners,
-  onTogglePaid,
-  onTogglePresent,
-  onBulkMarkPresent,
-  onAddMember,
-  onDeleteMember,
+  stagedExcelBatch,
+  onClearStagedExcel,
   onOpenExcelUpload,
-  onResetToSample,
+  onResetToSampleDraft,
+  onSaveAdminChanges,
+  onDeleteLastDraw,
 }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const [adminTab, setAdminTab] = useState<AdminTab>('setup');
+
+  // Draft states: edits & Excel uploads only push to the live spinning wheel when Save is clicked!
+  const [draftConfig, setDraftConfig] = useState<ChitConfig>(config);
+  const [draftTargets, setDraftTargets] = useState<RoundTargets>(roundTargets);
+  const [draftMembers, setDraftMembers] = useState<ChitMember[]>(allMembers);
+  const [draftFileName, setDraftFileName] = useState<string | undefined>(undefined);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [justSavedBanner, setJustSavedBanner] = useState(false);
 
   const [newChitNo, setNewChitNo] = useState('');
   const [newName, setNewName] = useState('');
@@ -98,24 +108,62 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [newPresent, setNewPresent] = useState(false);
   const [bulkPresentInput, setBulkPresentInput] = useState('');
   const [filterText, setFilterText] = useState('');
+  const [memberFilterMode, setMemberFilterMode] = useState<
+    'all' | 'paid' | 'not_paid' | 'present' | 'not_present'
+  >('all');
   const [visibleRows, setVisibleRows] = useState(100);
 
-  const paidCount = useMemo(() => allMembers.filter((m) => m.paid).length, [allMembers]);
-  const presentPaidCount = useMemo(
-    () => allMembers.filter((m) => m.paid && m.present).length,
-    [allMembers]
+  // Sync draft when modal opens or active month changes
+  useEffect(() => {
+    if (isOpen) {
+      setDraftConfig(config);
+      setDraftTargets({
+        prize: roundTargets.prize,
+        consolation_non_comers: roundTargets.consolation_non_comers,
+        consolation_present: roundTargets.consolation_present,
+        presentWheelLimit: roundTargets.presentWheelLimit || 50,
+      });
+      setDraftMembers(allMembers);
+      setDraftFileName(undefined);
+      setHasUnsavedChanges(false);
+      setJustSavedBanner(false);
+    }
+  }, [isOpen, activeMonthKey, config, roundTargets, allMembers]);
+
+  // Load staged Excel upload into draft (awaiting explicit Save click!)
+  useEffect(() => {
+    if (stagedExcelBatch) {
+      setDraftMembers(stagedExcelBatch.members);
+      setDraftFileName(stagedExcelBatch.fileName);
+      setHasUnsavedChanges(true);
+      setJustSavedBanner(false);
+    }
+  }, [stagedExcelBatch]);
+
+  const paidMembersDraft = useMemo(
+    () => draftMembers.filter((m) => m.paid),
+    [draftMembers]
+  );
+  const presentPaidDraftCount = useMemo(
+    () => draftMembers.filter((m) => m.paid && m.present).length,
+    [draftMembers]
   );
 
   const filteredMembers = useMemo(() => {
     const q = filterText.trim().toLowerCase();
-    if (!q) return allMembers;
-    return allMembers.filter(
-      (m) =>
+    return draftMembers.filter((m) => {
+      if (memberFilterMode === 'paid' && !m.paid) return false;
+      if (memberFilterMode === 'not_paid' && m.paid) return false;
+      if (memberFilterMode === 'present' && !m.present) return false;
+      if (memberFilterMode === 'not_present' && m.present) return false;
+      if (!q) return true;
+      return (
         m.chitNo.toLowerCase().includes(q) ||
         m.name.toLowerCase().includes(q) ||
         m.rawStatus.toLowerCase().includes(q)
-    );
-  }, [allMembers, filterText]);
+      );
+    });
+  }, [draftMembers, filterText, memberFilterMode]);
 
   if (!isOpen) return null;
 
@@ -133,18 +181,87 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     }
   };
 
+  const handleSaveNow = (closeAfter = false) => {
+    onSaveAdminChanges({
+      config: draftConfig,
+      roundTargets: {
+        prize: Math.max(1, draftTargets.prize),
+        consolation_non_comers: Math.max(0, draftTargets.consolation_non_comers),
+        consolation_present: Math.min(75, Math.max(0, draftTargets.consolation_present)),
+        presentWheelLimit: Math.min(75, Math.max(1, draftTargets.presentWheelLimit || 50)),
+      },
+      members: draftMembers,
+      uploadedFileName: draftFileName,
+    });
+    onClearStagedExcel();
+    setDraftFileName(undefined);
+    setHasUnsavedChanges(false);
+    setJustSavedBanner(true);
+    if (closeAfter) {
+      onClose();
+    }
+  };
+
+  const handleTogglePaidDraft = (memberId: string) => {
+    setDraftMembers((prev) =>
+      prev.map((m) =>
+        m.id === memberId
+          ? {
+              ...m,
+              paid: !m.paid,
+              rawStatus: !m.paid ? 'Paid' : 'Not Paid',
+              excludedManually: false,
+            }
+          : m
+      )
+    );
+    setHasUnsavedChanges(true);
+    setJustSavedBanner(false);
+  };
+
+  const handleTogglePresentDraft = (memberId: string) => {
+    setDraftMembers((prev) =>
+      prev.map((m) => (m.id === memberId ? { ...m, present: !m.present } : m))
+    );
+    setHasUnsavedChanges(true);
+    setJustSavedBanner(false);
+  };
+
+  const handleBulkMarkPresentDraft = (chitNumbers: string[]) => {
+    const targetSet = new Set(chitNumbers.map((n) => n.toLowerCase()));
+    setDraftMembers((prev) =>
+      prev.map((m) =>
+        targetSet.has(m.chitNo.toLowerCase()) ? { ...m, present: true } : m
+      )
+    );
+    setHasUnsavedChanges(true);
+    setJustSavedBanner(false);
+  };
+
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedNo = newChitNo.trim();
     if (!trimmedNo) return;
-    onAddMember(
-      trimmedNo,
-      newName.trim() || `Member ${trimmedNo}`,
-      newPaid,
-      newPresent
-    );
+    const newMember: ChitMember = {
+      id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      chitNo: trimmedNo,
+      name: newName.trim() || `Member ${trimmedNo}`,
+      paid: newPaid,
+      present: newPresent,
+      rawStatus: newPaid ? 'Paid' : 'Not Paid',
+      excludedManually: false,
+    };
+    setDraftMembers((prev) => [newMember, ...prev]);
+    setHasUnsavedChanges(true);
+    setJustSavedBanner(false);
     setNewChitNo('');
     setNewName('');
+  };
+
+  const handleDeleteMemberDraft = (memberId: string) => {
+    setDraftMembers((prev) => prev.filter((m) => m.id !== memberId));
+    setHasUnsavedChanges(true);
+    setJustSavedBanner(false);
   };
 
   if (!isAuthenticated) {
@@ -178,7 +295,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
               <PanasunaLogo size="sm" />
             </div>
             <p className="text-xs text-slate-500">
-              Sign in as Panasuna Chit Funds administrator to upload Excel sheets, manage monthly lots, mark attendance, set round targets, and export reports.
+              Sign in as administrator for Chakkaravarthy Finance, Maharaaja Finance &amp; Prince Finance to upload Excel sheets, configure round limits, update late arrivals, and export reports.
             </p>
 
             <div>
@@ -243,11 +360,11 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="w-5 h-5 text-emerald-700" />
             <div>
-              <h2 id="admin-panel-title" className="font-display text-lg font-bold text-slate-900">
-                Panasuna Chit Funds — Admin Panel
+              <h2 id="admin-panel-title" className="font-display text-base sm:text-lg font-bold text-slate-900">
+                Chakkaravarthy · Maharaaja · Prince Finance — Admin Panel
               </h2>
               <p className="text-xs text-slate-500 tabular-nums">
-                Signed in as Peri · Lot: {monthLabel} · {paidCount} Paid · {presentPaidCount} Present Paid · {allMembers.length} Total
+                Lot: {monthLabel} · {paidMembersDraft.length} Paid (only Paid enter wheel) · {presentPaidDraftCount} Present Paid · {draftMembers.length} Total
               </p>
             </div>
           </div>
@@ -273,41 +390,80 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         </div>
 
         {/* Admin Navigation Tabs */}
-        <div className="px-6 py-2.5 border-b border-slate-200 bg-white flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setAdminTab('setup')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-              adminTab === 'setup'
-                ? 'bg-slate-900 text-white'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            Excel Upload, Monthly Lot &amp; Rounds
-          </button>
-          <button
-            type="button"
-            onClick={() => setAdminTab('members')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
-              adminTab === 'members'
-                ? 'bg-slate-900 text-white'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            Members &amp; Attendance ({allMembers.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setAdminTab('report')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
-              adminTab === 'report'
-                ? 'bg-slate-900 text-white'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            Monthly Report &amp; Exports ({winners.length})
-          </button>
+        <div className="px-6 py-2.5 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setAdminTab('setup')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                adminTab === 'setup'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              Excel Upload, Monthly Lot &amp; Rounds
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminTab('members')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
+                adminTab === 'members'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              Edit Members &amp; Attendance ({draftMembers.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminTab('report')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
+                adminTab === 'report'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              Monthly Report &amp; Exports ({winners.length})
+            </button>
+          </div>
+
+          {winners.length > 0 && (
+            <button
+              type="button"
+              onClick={onDeleteLastDraw}
+              className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              Delete Last Draw (#{winners[0].chitNo})
+            </button>
+          )}
         </div>
+
+        {/* Unsaved Draft / Saved Banner */}
+        {(hasUnsavedChanges || justSavedBanner) && (
+          <div
+            className={`px-6 py-2.5 border-b text-xs font-medium flex flex-wrap items-center justify-between gap-2 ${
+              hasUnsavedChanges
+                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {hasUnsavedChanges ? (
+                <span>
+                  {draftFileName
+                    ? `Excel "${draftFileName}" loaded (${paidMembersDraft.length} Paid eligible). Click "Save & Update Wheel" to apply changes to the spinning wheel.`
+                    : 'You have unsaved edits. Click "Save & Update Wheel" so the live spinning wheel updates.'}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <Check className="w-4 h-4 text-emerald-700" />
+                  Saved! Spinning wheel updated with {paidMembersDraft.length} Paid eligible numbers.
+                </span>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Admin Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
@@ -365,7 +521,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                     </h3>
                   </div>
                   <p className="text-xs text-slate-600">
-                    Reads Column A (RD / Chit No), Column C (Member Name), and Column Q (Paid / Not Paid) with duplicate &amp; validation highlighting before background allotment.
+                    Reads Column A (RD / Chit No), Column C (Member Name), and Column Q (Paid / Not Paid). Only Paid members enter the spinning wheel after you click Save.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <button
@@ -386,7 +542,13 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={onResetToSample}
+                      onClick={() => {
+                        const demo = onResetToSampleDraft();
+                        setDraftMembers(demo);
+                        setDraftFileName('1,400 Member Batch');
+                        setHasUnsavedChanges(true);
+                        setJustSavedBanner(false);
+                      }}
                       className="px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
@@ -395,81 +557,112 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   </div>
                 </div>
 
-                {/* 3-Round Winner Counts & Group Title */}
+                {/* 3-Round Winner Counts, Present Wheel Limit (N) & Title */}
                 <div className="p-4 border border-slate-200 rounded-xl bg-slate-50/50 space-y-3">
                   <h3 className="font-display text-sm font-bold text-slate-900">
                     Auction Round Winner Counts &amp; Title
                   </h3>
                   <div>
                     <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Chit Group Title
+                      Company / Group Title
                     </label>
                     <input
                       type="text"
-                      value={config.chitGroupName}
-                      onChange={(e) =>
-                        onUpdateConfig({ ...config, chitGroupName: e.target.value })
-                      }
+                      value={draftConfig.chitGroupName}
+                      onChange={(e) => {
+                        setDraftConfig({ ...draftConfig, chitGroupName: e.target.value });
+                        setHasUnsavedChanges(true);
+                        setJustSavedBanner(false);
+                      }}
                       className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
                     />
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     <div>
                       <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                        Prize Winners
+                        1. Prize Winners
                       </label>
                       <input
                         type="number"
                         min={1}
                         max={200}
-                        value={roundTargets.prize}
-                        onChange={(e) =>
-                          onUpdateRoundTargets({
-                            ...roundTargets,
+                        value={draftTargets.prize}
+                        onChange={(e) => {
+                          setDraftTargets({
+                            ...draftTargets,
                             prize: Math.max(1, Number(e.target.value) || 1),
-                          })
-                        }
+                          });
+                          setHasUnsavedChanges(true);
+                          setJustSavedBanner(false);
+                        }}
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg font-mono tabular-nums"
                       />
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                        Non-Comers
+                        2. Non-Comers
                       </label>
                       <input
                         type="number"
                         min={0}
                         max={500}
-                        value={roundTargets.consolation_non_comers}
-                        onChange={(e) =>
-                          onUpdateRoundTargets({
-                            ...roundTargets,
+                        value={draftTargets.consolation_non_comers}
+                        onChange={(e) => {
+                          setDraftTargets({
+                            ...draftTargets,
                             consolation_non_comers: Math.max(0, Number(e.target.value) || 0),
-                          })
-                        }
+                          });
+                          setHasUnsavedChanges(true);
+                          setJustSavedBanner(false);
+                        }}
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg font-mono tabular-nums"
                       />
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                        Present (Max 75)
+                        3. Present Winners
                       </label>
                       <input
                         type="number"
                         min={0}
                         max={75}
-                        value={roundTargets.consolation_present}
-                        onChange={(e) =>
-                          onUpdateRoundTargets({
-                            ...roundTargets,
+                        value={draftTargets.consolation_present}
+                        onChange={(e) => {
+                          setDraftTargets({
+                            ...draftTargets,
                             consolation_present: Math.min(75, Math.max(0, Number(e.target.value) || 0)),
-                          })
-                        }
+                          });
+                          setHasUnsavedChanges(true);
+                          setJustSavedBanner(false);
+                        }}
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg font-mono tabular-nums"
                       />
                     </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-amber-800 mb-1">
+                        Present Wheel (N)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={75}
+                        value={draftTargets.presentWheelLimit}
+                        onChange={(e) => {
+                          setDraftTargets({
+                            ...draftTargets,
+                            presentWheelLimit: Math.min(75, Math.max(1, Number(e.target.value) || 1)),
+                          });
+                          setHasUnsavedChanges(true);
+                          setJustSavedBanner(false);
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs bg-amber-50/70 border border-amber-300 rounded-lg font-mono font-bold text-amber-900 tabular-nums"
+                      />
+                    </div>
                   </div>
+                  <p className="text-[11px] text-slate-500">
+                    Present Wheel (N): e.g. enter <strong>50</strong> so only 50 Paid &amp; Present numbers appear on Round 3&apos;s big spinning wheel (Max 75).
+                  </p>
                 </div>
               </div>
             </>
@@ -477,7 +670,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
           {adminTab === 'members' && (
             <>
-              {/* Quick Bulk Present Attendance Marker */}
+              {/* Quick Bulk Present Attendance Marker (for late arrivals mid-auction) */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -486,7 +679,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                     .map((s) => s.trim())
                     .filter(Boolean);
                   if (nums.length > 0) {
-                    onBulkMarkPresent(nums);
+                    handleBulkMarkPresentDraft(nums);
                     setBulkPresentInput('');
                   }
                 }}
@@ -494,7 +687,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
               >
                 <div className="flex-1 min-w-[220px]">
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Quick Mark Present by RD / Chit Numbers (comma or space separated)
+                    Mid-Auction Arrival: Quick Mark Present by RD / Chit Numbers (comma or space separated)
                   </label>
                   <input
                     type="text"
@@ -577,12 +770,36 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 </button>
               </form>
 
-              {/* All Numbers Management Table */}
+              {/* All Numbers Management Table with Filters */}
               <div className="border border-slate-200 rounded-xl overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-slate-50 border-b border-slate-200">
-                  <h3 className="font-display text-sm font-bold text-slate-900">
-                    All Chit Numbers ({allMembers.length})
-                  </h3>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: 'All' },
+                        { id: 'paid', label: 'Paid' },
+                        { id: 'not_paid', label: 'Not paid' },
+                        { id: 'present', label: 'Present' },
+                        { id: 'not_present', label: 'Not present' },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => {
+                          setMemberFilterMode(f.id);
+                          setVisibleRows(100);
+                        }}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                          memberFilterMode === f.id
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
                   <input
                     type="text"
                     value={filterText}
@@ -590,7 +807,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                       setFilterText(e.target.value);
                       setVisibleRows(100);
                     }}
-                    placeholder="Filter RD no or name..."
+                    placeholder="Search RD no or name..."
                     className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white w-56"
                   />
                 </div>
@@ -616,7 +833,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                           <td className="py-2 px-4">
                             <button
                               type="button"
-                              onClick={() => onTogglePaid(m.id)}
+                              onClick={() => handleTogglePaidDraft(m.id)}
                               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
                                 m.paid
                                   ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
@@ -639,7 +856,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                           <td className="py-2 px-4">
                             <button
                               type="button"
-                              onClick={() => onTogglePresent(m.id)}
+                              onClick={() => handleTogglePresentDraft(m.id)}
                               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
                                 m.present
                                   ? 'bg-amber-50 text-amber-800 hover:bg-amber-100'
@@ -662,7 +879,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                           <td className="py-2 px-4 text-right">
                             <button
                               type="button"
-                              onClick={() => onDeleteMember(m.id)}
+                              onClick={() => handleDeleteMemberDraft(m.id)}
                               className="p-1 text-slate-400 hover:text-rose-700 rounded"
                               aria-label={`Remove ${m.chitNo}`}
                             >
@@ -693,9 +910,54 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
             <MonthlyReportPanel
               winners={winners}
               monthLabel={monthLabel}
-              targets={roundTargets}
+              targets={draftTargets}
             />
           )}
+        </div>
+
+        {/* Sticky Admin Save Footer (Explicit Save updates spinning wheel with Paid members & round settings) */}
+        <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs text-slate-600 tabular-nums">
+            {hasUnsavedChanges ? (
+              <span className="font-semibold text-amber-800">
+                Pending changes ready — click Save to update spinning wheel
+              </span>
+            ) : (
+              <span>
+                Live wheel synced · {paidMembersDraft.length} Paid eligible · Round 3 wheel limit: {draftTargets.presentWheelLimit}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700"
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSaveNow(false)}
+              className={`px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                hasUnsavedChanges
+                  ? 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm'
+                  : 'bg-slate-800 hover:bg-slate-900 text-white'
+              }`}
+            >
+              <Save className="w-3.5 h-3.5" />
+              Save &amp; Update Wheel
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSaveNow(true)}
+              className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Save &amp; Return to Wheel
+            </button>
+          </div>
         </div>
       </div>
     </div>

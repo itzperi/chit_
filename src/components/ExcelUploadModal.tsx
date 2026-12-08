@@ -401,7 +401,7 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
             onClick={handleConfirmUpload}
             className="px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors whitespace-nowrap"
           >
-            Allot {validation ? validation.previewRows.length : 0} Numbers in Background
+            Load {validation ? validation.previewRows.length : 0} Rows to Admin (Review &amp; Save Next)
           </button>
         </div>
       </div>

@@ -1,8 +1,8 @@
 import type { ChitConfig, ChitMember, RoundTargets } from '../types/chit';
 
 export const DEFAULT_CONFIG: ChitConfig = {
-  companyTitle: 'Panasuna Chit Funds',
-  chitGroupName: 'Panasuna Chit Funds · Grand Monthly Draw',
+  companyTitle: 'Chakkaravarthy Finance · Maharaaja Finance · Prince Finance',
+  chitGroupName: 'Chakkaravarthy Finance · Maharaaja Finance · Prince Finance',
   soundEnabled: true,
 };
 
@@ -10,6 +10,7 @@ export const DEFAULT_ROUND_TARGETS: RoundTargets = {
   prize: 4,
   consolation_non_comers: 7,
   consolation_present: 8,
+  presentWheelLimit: 50,
 };
 
 const FIRST_NAMES = [

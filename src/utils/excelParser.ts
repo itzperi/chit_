@@ -317,7 +317,7 @@ export function downloadSampleExcel() {
   const ws = XLSX.utils.aoa_to_sheet(rows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Chit Members');
-  XLSX.writeFile(wb, 'panasuna_1400_members_A_C_Q.xlsx');
+  XLSX.writeFile(wb, 'finance_1400_members_A_C_Q.xlsx');
 }
 
 export function getRoundSummaryCounts(winners: DrawWinner[], targets: RoundTargets) {
@@ -367,7 +367,7 @@ export function exportMonthlyReportExcel(
   XLSX.utils.book_append_sheet(wb, wsSummary, 'Summary');
 
   const safeMonth = monthLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_');
-  XLSX.writeFile(wb, `panasuna_winners_${safeMonth}.xlsx`);
+  XLSX.writeFile(wb, `finance_winners_${safeMonth}.xlsx`);
 }
 
 export function exportMonthlyReportCsv(winners: DrawWinner[], monthLabel: string) {
@@ -407,7 +407,7 @@ export function exportMonthlyReportCsv(winners: DrawWinner[], monthLabel: string
   const a = document.createElement('a');
   const safeMonth = monthLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_');
   a.href = url;
-  a.download = `panasuna_winners_${safeMonth}.csv`;
+  a.download = `finance_winners_${safeMonth}.csv`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -424,7 +424,7 @@ export function exportMonthlyReportPdf(
 
   doc.setFontSize(18);
   doc.setTextColor(6, 78, 59);
-  doc.text('Panasuna Chit Funds — Monthly Winners Report', 40, 44);
+  doc.text('Chakkaravarthy · Maharaaja · Prince Finance — Monthly Winners Report', 40, 44);
 
   doc.setFontSize(11);
   doc.setTextColor(51, 65, 85);
@@ -462,5 +462,5 @@ export function exportMonthlyReportPdf(
   });
 
   const safeMonth = monthLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_');
-  doc.save(`panasuna_winners_${safeMonth}.pdf`);
+  doc.save(`finance_winners_${safeMonth}.pdf`);
 }

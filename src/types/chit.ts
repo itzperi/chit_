@@ -36,6 +36,7 @@ export interface RoundTargets {
   prize: number;
   consolation_non_comers: number;
   consolation_present: number;
+  presentWheelLimit: number;
 }
 
 export interface MonthlyLotData {

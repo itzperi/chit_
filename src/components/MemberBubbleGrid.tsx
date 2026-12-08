@@ -114,19 +114,24 @@ export const MemberBubbleGrid: React.FC<MemberBubbleGridProps> = ({
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2">
+            <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2.5">
               {displayed.map((m) => {
                 const isDrawn = m.excludedManually;
 
-                let bubbleStyle = 'bg-slate-50 border-slate-200 text-slate-500';
+                let bubbleStyle =
+                  'bg-radial-[at_30%_25%] from-white via-slate-50 to-slate-200/80 border-slate-300/80 text-slate-600 shadow-xs';
                 if (isDrawn) {
-                  bubbleStyle = 'bg-amber-50/70 border-amber-200 text-amber-800 opacity-60';
+                  bubbleStyle =
+                    'bg-radial-[at_30%_25%] from-white via-amber-50 to-amber-200/60 border-amber-300 text-amber-800 opacity-55';
                 } else if (m.paid && m.present) {
-                  bubbleStyle = 'bg-emerald-50 border-emerald-400 text-emerald-950';
+                  bubbleStyle =
+                    'bg-radial-[at_30%_25%] from-white via-emerald-50/90 to-teal-200/70 border-emerald-400/80 text-emerald-950 shadow-sm';
                 } else if (m.paid) {
-                  bubbleStyle = 'bg-white border-emerald-200 text-slate-900';
+                  bubbleStyle =
+                    'bg-radial-[at_30%_25%] from-white via-sky-50/80 to-emerald-100/75 border-emerald-300/80 text-slate-900 shadow-sm';
                 } else {
-                  bubbleStyle = 'bg-rose-50/50 border-rose-200 text-rose-800';
+                  bubbleStyle =
+                    'bg-radial-[at_30%_25%] from-white via-rose-50/80 to-rose-200/60 border-rose-300/80 text-rose-800';
                 }
 
                 return (
@@ -135,9 +140,14 @@ export const MemberBubbleGrid: React.FC<MemberBubbleGridProps> = ({
                     title={`${m.chitNo} · ${m.name} · ${m.paid ? 'Paid' : 'Not paid'} · ${
                       m.present ? 'Present' : 'Not present'
                     }${isDrawn ? ' · Drawn' : ''}`}
-                    className={`flex flex-col items-start justify-between p-2 rounded-xl border text-left ${bubbleStyle}`}
+                    className={`relative flex flex-col items-center justify-center p-2.5 rounded-full aspect-square text-center border backdrop-blur-xs overflow-hidden ${bubbleStyle}`}
                   >
-                    <div className="flex items-center justify-between w-full gap-1">
+                    {/* 3D soap bubble glossy highlight */}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-1.5 left-2.5 w-5 h-2 rounded-full bg-white/80 -rotate-25 blur-[0.3px]"
+                    />
+                    <div className="flex items-center justify-center gap-1 w-full">
                       <span
                         className={`font-mono text-xs font-extrabold tabular-nums truncate ${
                           isDrawn ? 'line-through' : ''
@@ -156,14 +166,12 @@ export const MemberBubbleGrid: React.FC<MemberBubbleGridProps> = ({
                       )}
                     </div>
 
-                    <div className="w-full text-[11px] font-medium truncate mt-0.5 text-slate-700">
+                    <div className="w-full px-1 text-[10px] font-medium truncate mt-0.5 text-slate-700">
                       {m.name}
                     </div>
 
-                    <div className="flex items-center gap-1 mt-1 text-[10px] font-medium text-slate-500 truncate w-full">
-                      <span>{isDrawn ? 'Won' : m.paid ? 'Paid' : 'Unpaid'}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{m.present ? 'Pres.' : 'Abs.'}</span>
+                    <div className="text-[9px] font-semibold text-slate-500 truncate">
+                      {isDrawn ? 'Won' : m.paid ? (m.present ? 'Present' : 'Paid') : 'Unpaid'}
                     </div>
                   </div>
                 );

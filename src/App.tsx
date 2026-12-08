@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Loader2,
-  Trophy,
+  Monitor,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { AdminPanelModal } from './components/AdminPanelModal';
+import { CustomerPreviewModal } from './components/CustomerPreviewModal';
 import { DrawSpinnerStage, type SpinResultStats } from './components/DrawSpinnerStage';
 import { ExcelUploadModal } from './components/ExcelUploadModal';
-import { MemberBubbleGrid } from './components/MemberBubbleGrid';
 import { PanasunaLogo } from './components/PanasunaLogo';
 import { WinnerModal } from './components/WinnerModal';
 import { DEFAULT_CONFIG, DEFAULT_MEMBERS, DEFAULT_ROUND_TARGETS } from './data/defaultMembers';
@@ -23,9 +23,9 @@ import type {
 import { getRoundSummaryCounts } from './utils/excelParser';
 import { soundEngine } from './utils/sound';
 
-const LOTS_STORAGE_KEY = 'panasuna_monthly_lots_v1';
-const CONFIG_STORAGE_KEY = 'panasuna_config_v4';
-const ACTIVE_MONTH_KEY = 'panasuna_active_month_v1';
+const LOTS_STORAGE_KEY = 'finance_monthly_lots_v2';
+const CONFIG_STORAGE_KEY = 'finance_config_v5';
+const ACTIVE_MONTH_KEY = 'finance_active_month_v2';
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -61,12 +61,33 @@ function createEmptyLot(monthKey: string): MonthlyLotData {
   };
 }
 
+function normalizeLotTargets(targets?: Partial<RoundTargets>): RoundTargets {
+  return {
+    prize: Math.max(1, targets?.prize ?? DEFAULT_ROUND_TARGETS.prize),
+    consolation_non_comers: Math.max(
+      0,
+      targets?.consolation_non_comers ?? DEFAULT_ROUND_TARGETS.consolation_non_comers
+    ),
+    consolation_present: Math.min(
+      75,
+      Math.max(0, targets?.consolation_present ?? DEFAULT_ROUND_TARGETS.consolation_present)
+    ),
+    presentWheelLimit: Math.min(
+      75,
+      Math.max(1, targets?.presentWheelLimit ?? DEFAULT_ROUND_TARGETS.presentWheelLimit)
+    ),
+  };
+}
+
 function loadLotsFromStorage(initialMonthKey: string): Record<string, MonthlyLotData> {
   try {
     const raw = localStorage.getItem(LOTS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Record<string, MonthlyLotData>;
       if (parsed && typeof parsed === 'object') {
+        Object.keys(parsed).forEach((k) => {
+          parsed[k].roundTargets = normalizeLotTargets(parsed[k].roundTargets);
+        });
         if (!parsed[initialMonthKey]) {
           parsed[initialMonthKey] = createEmptyLot(initialMonthKey);
         }
@@ -117,14 +138,19 @@ export default function App() {
   } | null>(null);
   const batchTimerRef = useRef<number | null>(null);
 
-  // Modal & auth state
+  // Modal, Preview Screen & Admin auth state
   const [activeWinnerModal, setActiveWinnerModal] = useState<{
     record: DrawWinner;
     memberId: string;
   } | null>(null);
+  const [isPreviewScreenOpen, setIsPreviewScreenOpen] = useState(false);
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
   const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
+  const [stagedExcelBatch, setStagedExcelBatch] = useState<{
+    members: ChitMember[];
+    fileName: string;
+  } | null>(null);
 
   const currentLot = useMemo<MonthlyLotData>(() => {
     return lotsByMonth[activeMonthKey] || createEmptyLot(activeMonthKey);
@@ -161,7 +187,7 @@ export default function App() {
     }
   }, [lotsByMonth, config, activeMonthKey]);
 
-  // Pre-indexed cached pools for instant O(1) draw start on 1,400+ records
+  // Pre-indexed cached pools (ONLY Paid members enter any spinning wheel or bubble draw pool)
   const indexedPools = useMemo(() => {
     const members = currentLot.members;
     const paidAll: ChitMember[] = [];
@@ -267,7 +293,6 @@ export default function App() {
     ]
   );
 
-  // Single-button flow: Remove & Continue
   const handleRemoveAndContinue = useCallback(
     (memberId: string) => {
       updateCurrentLot((lot) => ({
@@ -281,7 +306,25 @@ export default function App() {
     [updateCurrentLot]
   );
 
-  // Non-blocking background batch number allotment for 1,400+ records
+  // Delete Last Draw (e.g. undo mistake on round #4 and restore member to eligible pool)
+  const handleDeleteLastDraw = useCallback(() => {
+    updateCurrentLot((lot) => {
+      if (lot.winners.length === 0) return lot;
+      const [removedWinner, ...remainingWinners] = lot.winners;
+      return {
+        ...lot,
+        winners: remainingWinners,
+        members: lot.members.map((m) =>
+          m.chitNo === removedWinner.chitNo && m.name === removedWinner.name
+            ? { ...m, excludedManually: false }
+            : m
+        ),
+      };
+    });
+    setActiveWinnerModal(null);
+  }, [updateCurrentLot]);
+
+  // Non-blocking background batch allotment when Admin clicks Save
   const handleBackgroundBatchImport = useCallback(
     (importedMembers: ChitMember[], fileName: string) => {
       if (batchTimerRef.current !== null) {
@@ -339,82 +382,37 @@ export default function App() {
     };
   }, []);
 
-  const handleTogglePaid = (memberId: string) => {
-    updateCurrentLot((lot) => ({
-      ...lot,
-      members: lot.members.map((m) =>
-        m.id === memberId
-          ? {
-              ...m,
-              paid: !m.paid,
-              rawStatus: !m.paid ? 'Paid' : 'Not Paid',
-              excludedManually: false,
-            }
-          : m
-      ),
-    }));
-  };
+  // Explicit Save handler from Admin Panel -> updates config, targets & live spinning wheel
+  const handleSaveAdminChanges = useCallback(
+    (payload: {
+      config: ChitConfig;
+      roundTargets: RoundTargets;
+      members: ChitMember[];
+      uploadedFileName?: string;
+    }) => {
+      setConfig(payload.config);
+      updateCurrentLot((lot) => ({
+        ...lot,
+        roundTargets: normalizeLotTargets(payload.roundTargets),
+      }));
 
-  const handleTogglePresent = (memberId: string) => {
-    updateCurrentLot((lot) => ({
-      ...lot,
-      members: lot.members.map((m) =>
-        m.id === memberId ? { ...m, present: !m.present } : m
-      ),
-    }));
-  };
+      if (payload.uploadedFileName) {
+        handleBackgroundBatchImport(payload.members, payload.uploadedFileName);
+      } else {
+        updateCurrentLot((lot) => ({
+          ...lot,
+          members: payload.members,
+        }));
+      }
+    },
+    [handleBackgroundBatchImport, updateCurrentLot]
+  );
 
-  const handleBulkMarkPresent = (chitNumbers: string[]) => {
-    const targetSet = new Set(chitNumbers.map((n) => n.toLowerCase()));
-    updateCurrentLot((lot) => ({
-      ...lot,
-      members: lot.members.map((m) =>
-        targetSet.has(m.chitNo.toLowerCase()) ? { ...m, present: true } : m
-      ),
-    }));
-  };
-
-  const handleAddMember = (chitNo: string, name: string, paid: boolean, present: boolean) => {
-    const newMember: ChitMember = {
-      id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      chitNo,
-      name,
-      paid,
-      present,
-      rawStatus: paid ? 'Paid' : 'Not Paid',
-      excludedManually: false,
-    };
-    updateCurrentLot((lot) => ({
-      ...lot,
-      members: [newMember, ...lot.members],
-    }));
-  };
-
-  const handleDeleteMember = (memberId: string) => {
-    updateCurrentLot((lot) => ({
-      ...lot,
-      members: lot.members.filter((m) => m.id !== memberId),
-    }));
-  };
-
-  const handleUpdateRoundTargets = (nextTargets: RoundTargets) => {
-    updateCurrentLot((lot) => ({
-      ...lot,
-      roundTargets: {
-        prize: Math.max(1, nextTargets.prize),
-        consolation_non_comers: Math.max(0, nextTargets.consolation_non_comers),
-        consolation_present: Math.min(75, Math.max(0, nextTargets.consolation_present)),
-      },
-    }));
-  };
-
-  const handleResetToSample = () => {
-    updateCurrentLot((lot) => ({
-      ...lot,
-      members: DEFAULT_MEMBERS,
-      sourceFileName: '1,400 Member Batch',
-    }));
-  };
+  const presentWheelLimit = currentLot.roundTargets.presentWheelLimit || 50;
+  const presentAvailableOnWheel = Math.min(
+    presentWheelLimit,
+    indexedPools.presentEligible.length
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F7F9] text-slate-900">
@@ -423,51 +421,53 @@ export default function App() {
         <div className="max-w-[1360px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
           <a
             href="#draw-stage"
-            className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="font-display text-sm sm:text-base font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 truncate max-w-[240px] sm:max-w-none"
           >
-            {config.companyTitle}
+            Chakkaravarthy · Maharaaja · Prince Finance
           </a>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600">
+            <a
+              href="#round-boxes"
+              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Draw Rounds
+            </a>
             <a
               href="#draw-stage"
               className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
             >
-              Draw Stage
-            </a>
-            <a
-              href="#member-bubbles"
-              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              Number Bubbles
-            </a>
-            <a
-              href="#winners-board"
-              className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              Winners
+              Spinning Wheel
             </a>
           </nav>
 
-          {/* Zone 3: Sound Toggle */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Customer Preview Screen + Sound Toggle */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsPreviewScreenOpen(true)}
+              className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Monitor className="w-3.5 h-3.5 text-amber-400" />
+              Preview Screen
+            </button>
             <button
               type="button"
               onClick={() =>
                 setConfig((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }))
               }
-              className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              className="px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
               aria-label={config.soundEnabled ? 'Mute sound' : 'Enable sound'}
             >
               {config.soundEnabled ? (
                 <>
                   <Volume2 className="w-3.5 h-3.5 text-emerald-700" />
-                  Sound On
+                  <span className="hidden sm:inline">Sound On</span>
                 </>
               ) : (
                 <>
                   <VolumeX className="w-3.5 h-3.5 text-slate-400" />
-                  Muted
+                  <span className="hidden sm:inline">Muted</span>
                 </>
               )}
             </button>
@@ -500,13 +500,16 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Public Draw Workspace (Clean, Read-Only Config) */}
+      {/* Main Public Screen: ONLY Company Details + 3 Round Boxes + Spinning Wheel */}
       <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
-        {/* Draw Header & 3-Round Selector (Read-Only Progress) */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+        {/* Company Details & 3 Round Boxes */}
+        <section
+          id="round-boxes"
+          className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4"
+        >
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
-              <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+              <h1 className="font-display text-lg sm:text-2xl font-extrabold text-slate-900 tracking-tight">
                 {config.chitGroupName}
               </h1>
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1 tabular-nums">
@@ -531,7 +534,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* 3 Separate Draw Rounds Selector */}
+          {/* 3 Separate Draw Rounds Boxes */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
             {(
               [
@@ -540,21 +543,21 @@ export default function App() {
                   count: summaryCounts.prizeCount,
                   target: currentLot.roundTargets.prize,
                   poolSize: indexedPools.paidEligible.length,
-                  hint: 'Eligible paid members',
+                  hint: 'Eligible paid members (3D Bubbles)',
                 },
                 {
                   key: 'consolation_non_comers' as DrawRoundType,
                   count: summaryCounts.nonComerCount,
                   target: currentLot.roundTargets.consolation_non_comers,
                   poolSize: indexedPools.nonComersEligible.length,
-                  hint: 'Paid & Not Present',
+                  hint: 'Paid & Not Present (3D Bubbles)',
                 },
                 {
                   key: 'consolation_present' as DrawRoundType,
                   count: summaryCounts.presentCount,
                   target: currentLot.roundTargets.consolation_present,
-                  poolSize: indexedPools.presentEligible.length,
-                  hint: 'Paid & Present (Separate Spinner)',
+                  poolSize: presentAvailableOnWheel,
+                  hint: `Paid & Present (Big Wheel · ${presentWheelLimit} max)`,
                 },
               ]
             ).map((r) => {
@@ -589,16 +592,19 @@ export default function App() {
           </div>
         </section>
 
-        {/* Draw Stage (Separate spinner instance for Consolation — Present Members!) */}
+        {/* Spinning Wheel Stage (3D Jumping Soap Bubbles for 1 & 2, BIG Wheel for 3) */}
         <section id="draw-stage">
           <DrawSpinnerStage
-            key={activeRound === 'consolation_present' ? 'present-spinner' : 'primary-spinner'}
+            key={activeRound === 'consolation_present' ? 'present-big-wheel' : 'bubble-wheel'}
             roundType={activeRound}
             roundTitle={ROUND_META[activeRound].title}
             eligiblePool={activeRoundPool}
+            presentWheelLimit={presentWheelLimit}
             roundTarget={activeRoundTarget}
             roundWinnersCount={activeRoundWinnersCount}
             isRoundComplete={isActiveRoundComplete}
+            lastWinner={currentLot.winners[0] || null}
+            onDeleteLastDraw={handleDeleteLastDraw}
             nextRoundLabel={
               activeRound === 'prize'
                 ? 'Consolation — Non-Comers'
@@ -613,89 +619,16 @@ export default function App() {
             onSpinEnd={handleSpinEnd}
           />
         </section>
-
-        {/* Scrollable Paid-Number Bubbles Grid (Read-Only Viewer Display) */}
-        <MemberBubbleGrid
-          allMembers={currentLot.members}
-          counts={indexedPools.counts}
-        />
-
-        {/* Clean Read-Only Winners Board (Admin Report & Exports live in Admin Panel) */}
-        <section
-          id="winners-board"
-          className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs"
-        >
-          <div className="px-5 py-4 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
-                Draw Winners · {monthLabel}
-              </h2>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 mt-1 tabular-nums">
-                <span>Prize winners: <strong className="text-slate-900">{summaryCounts.prizeCount}</strong></span>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <span>Consolation — non-comers: <strong className="text-slate-900">{summaryCounts.nonComerCount}</strong></span>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <span>Consolation — present members: <strong className="text-slate-900">{summaryCounts.presentCount}</strong></span>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <span className="font-semibold text-emerald-800">Total winners: {summaryCounts.totalCount}</span>
-              </div>
-            </div>
-          </div>
-
-          {currentLot.winners.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-10 px-4 text-center text-slate-500">
-              <Trophy className="w-7 h-7 text-slate-300 mb-2" />
-              <p className="text-sm font-medium text-slate-700">
-                No winners drawn yet for {monthLabel}
-              </p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto max-h-[320px]">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 sticky top-0">
-                  <tr>
-                    <th className="py-2.5 px-4 font-semibold">Member No</th>
-                    <th className="py-2.5 px-4 font-semibold">Member Name</th>
-                    <th className="py-2.5 px-4 font-semibold">Prize Category</th>
-                    <th className="py-2.5 px-4 font-semibold">Attendance</th>
-                    <th className="py-2.5 px-4 font-semibold">Round Result</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {currentLot.winners.map((w) => (
-                    <tr key={w.id} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 px-4 font-mono font-bold text-slate-900 tabular-nums">
-                        {w.chitNo}
-                      </td>
-                      <td className="py-2.5 px-4 font-semibold text-slate-800">
-                        {w.name}
-                      </td>
-                      <td className="py-2.5 px-4 text-emerald-800 font-medium">
-                        {w.prizeCategoryLabel}
-                      </td>
-                      <td className="py-2.5 px-4 text-slate-600">
-                        {w.present ? 'Present' : 'Not Present'}
-                      </td>
-                      <td className="py-2.5 px-4 font-mono text-slate-600 tabular-nums">
-                        {w.roundResult}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
       </main>
 
-      {/* Grounded Footer with Clickable Panasuna Chit Funds Logo -> Admin Panel */}
+      {/* Footer with Clickable Finance Group Logo -> Admin Panel */}
       <footer className="bg-white border-t border-slate-200 mt-auto">
         <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-4">
           <button
             type="button"
             onClick={() => setIsAdminModalOpen(true)}
             className="group rounded-xl p-1.5 -ml-1.5 hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
-            aria-label="Panasuna Chit Funds — Open Admin Panel"
+            aria-label="Chakkaravarthy Finance, Maharaaja Finance, Prince Finance — Open Admin Panel"
             title="Open Admin Panel"
           >
             <PanasunaLogo size="md" />
@@ -709,14 +642,31 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Larger Winner Display (Single Button: Remove & Continue) */}
+      {/* Larger Winner Display (Shows only Month & Paid Status after result) */}
       <WinnerModal
         winnerRecord={activeWinnerModal?.record || null}
         winnerMemberId={activeWinnerModal?.memberId || null}
         onRemoveAndContinue={handleRemoveAndContinue}
       />
 
-      {/* Admin Panel Modal (Peri / Peri@007) — Houses ALL Admin Features */}
+      {/* Customer Preview Screen Modal */}
+      <CustomerPreviewModal
+        isOpen={isPreviewScreenOpen}
+        onClose={() => setIsPreviewScreenOpen(false)}
+        monthLabel={monthLabel}
+        allMembers={currentLot.members}
+        winners={currentLot.winners}
+        roundTargets={currentLot.roundTargets}
+        activeRound={activeRound}
+        counts={indexedPools.counts}
+        eligibleCounts={{
+          paidEligible: indexedPools.paidEligible.length,
+          nonComersEligible: indexedPools.nonComersEligible.length,
+          presentEligible: indexedPools.presentEligible.length,
+        }}
+      />
+
+      {/* Admin Panel Modal (Peri / Peri@007) — Houses ALL Admin Operations + Save */}
       <AdminPanelModal
         isOpen={isAdminModalOpen}
         isAuthenticated={isAdminAuthenticated}
@@ -727,31 +677,28 @@ export default function App() {
         }}
         onClose={() => setIsAdminModalOpen(false)}
         config={config}
-        onUpdateConfig={setConfig}
         activeMonthKey={activeMonthKey}
         onChangeMonthKey={setActiveMonthKey}
         monthLabel={monthLabel}
         roundTargets={currentLot.roundTargets}
-        onUpdateRoundTargets={handleUpdateRoundTargets}
         allMembers={currentLot.members}
         winners={currentLot.winners}
-        onTogglePaid={handleTogglePaid}
-        onTogglePresent={handleTogglePresent}
-        onBulkMarkPresent={handleBulkMarkPresent}
-        onAddMember={handleAddMember}
-        onDeleteMember={handleDeleteMember}
+        stagedExcelBatch={stagedExcelBatch}
+        onClearStagedExcel={() => setStagedExcelBatch(null)}
         onOpenExcelUpload={() => setIsExcelModalOpen(true)}
-        onResetToSample={handleResetToSample}
+        onResetToSampleDraft={() => DEFAULT_MEMBERS}
+        onSaveAdminChanges={handleSaveAdminChanges}
+        onDeleteLastDraw={handleDeleteLastDraw}
       />
 
-      {/* Excel Upload Modal (Only accessible after Admin sign-in) */}
+      {/* Excel Upload Modal (Stages file into Admin Panel; requires explicit Save to update wheel) */}
       {isAdminAuthenticated && (
         <ExcelUploadModal
           isOpen={isExcelModalOpen}
           onClose={() => setIsExcelModalOpen(false)}
           onImportMembers={(imported, fileName) => {
-            handleBackgroundBatchImport(imported, fileName);
-            setIsAdminModalOpen(false);
+            setStagedExcelBatch({ members: imported, fileName });
+            setIsExcelModalOpen(false);
           }}
         />
       )}
