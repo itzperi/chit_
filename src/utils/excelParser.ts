@@ -1,5 +1,14 @@
 import * as XLSX from 'xlsx';
-import type { ChitMember, ColumnMapping, DrawWinner, ParsedExcelSheet } from '../types/chit';
+import { jsPDF } from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import type {
+  ChitMember,
+  ColumnMapping,
+  DrawWinner,
+  ExcelPreviewRow,
+  ParsedExcelSheet,
+  RoundTargets,
+} from '../types/chit';
 
 const PAID_EXACT_VALUES = new Set([
   'paid',
@@ -21,31 +30,59 @@ const PAID_EXACT_VALUES = new Set([
 
 const UNPAID_EXACT_VALUES = new Set([
   'unpaid',
+  'not paid',
+  'notpaid',
+  'un-paid',
   'no',
   'n',
   'false',
   '0',
   'pending',
   'due',
-  'not paid',
-  'notpaid',
-  'un-paid',
   'overdue',
   'np',
   'x',
   'unsettled',
-  '',
 ]);
 
-export function evaluatePaidStatus(rawVal: unknown): { paid: boolean; rawStatus: string } {
+const PRESENT_EXACT_VALUES = new Set([
+  'present',
+  'yes',
+  'y',
+  'true',
+  '1',
+  'p',
+  'here',
+  'attended',
+  'comer',
+]);
+
+export function indexToColLetter(idx: number): string {
+  let n = idx;
+  let s = '';
+  while (n >= 0) {
+    s = String.fromCharCode((n % 26) + 65) + s;
+    n = Math.floor(n / 26) - 1;
+  }
+  return s;
+}
+
+export function evaluatePaidStatusStrict(rawVal: unknown): {
+  paid: boolean;
+  rawStatus: string;
+  isInvalidStatus: boolean;
+} {
   const rawString = String(rawVal ?? '').trim();
   const normalized = rawString.toLowerCase().replace(/\s+/g, ' ');
 
+  if (!normalized) {
+    return { paid: false, rawStatus: '(Blank)', isInvalidStatus: true };
+  }
   if (UNPAID_EXACT_VALUES.has(normalized)) {
-    return { paid: false, rawStatus: rawString || 'Unpaid' };
+    return { paid: false, rawStatus: rawString, isInvalidStatus: false };
   }
   if (PAID_EXACT_VALUES.has(normalized)) {
-    return { paid: true, rawStatus: rawString || 'Paid' };
+    return { paid: true, rawStatus: rawString, isInvalidStatus: false };
   }
   if (
     normalized.includes('unpaid') ||
@@ -54,7 +91,7 @@ export function evaluatePaidStatus(rawVal: unknown): { paid: boolean; rawStatus:
     normalized.includes('overdue') ||
     normalized.includes('due')
   ) {
-    return { paid: false, rawStatus: rawString || 'Unpaid' };
+    return { paid: false, rawStatus: rawString, isInvalidStatus: false };
   }
   if (
     normalized.includes('paid') ||
@@ -62,92 +99,22 @@ export function evaluatePaidStatus(rawVal: unknown): { paid: boolean; rawStatus:
     normalized.includes('cleared') ||
     normalized.includes('settled')
   ) {
-    return { paid: true, rawStatus: rawString || 'Paid' };
+    return { paid: true, rawStatus: rawString, isInvalidStatus: false };
   }
 
-  return { paid: false, rawStatus: rawString || 'Unpaid' };
+  return { paid: false, rawStatus: rawString, isInvalidStatus: true };
 }
 
-function findBestHeader(headers: string[], candidates: string[]): string {
-  const lowerHeaders = headers.map((h) => ({ raw: h, norm: h.trim().toLowerCase().replace(/[_-]+/g, ' ') }));
-
-  for (const cand of candidates) {
-    const exact = lowerHeaders.find((h) => h.norm === cand);
-    if (exact) return exact.raw;
+export function evaluatePresentStatus(rawVal: unknown): boolean {
+  const normalized = String(rawVal ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!normalized) return false;
+  if (normalized.includes('not present') || normalized.includes('absent') || normalized.includes('non-comer')) {
+    return false;
   }
-  for (const cand of candidates) {
-    const partial = lowerHeaders.find((h) => h.norm.includes(cand));
-    if (partial) return partial.raw;
+  if (PRESENT_EXACT_VALUES.has(normalized) || normalized.includes('present')) {
+    return true;
   }
-  return '';
-}
-
-export function detectColumnMapping(headers: string[]): ColumnMapping {
-  const chitNoCol =
-    findBestHeader(headers, [
-      'chit no',
-      'chit number',
-      'chitno',
-      'ticket no',
-      'ticket number',
-      'member no',
-      'member number',
-      'token no',
-      'token',
-      'number',
-      'no',
-      'sl no',
-      'serial',
-      'id',
-      '#',
-    ]) || headers[0] || '';
-
-  const statusCol = findBestHeader(headers, [
-    'payment status',
-    'paid status',
-    'status',
-    'paid',
-    'payment',
-    'remitted',
-    'remarks',
-    'state',
-  ]);
-
-  const nameCol = findBestHeader(headers, [
-    'member name',
-    'subscriber name',
-    'customer name',
-    'name',
-    'member',
-    'subscriber',
-    'customer',
-    'party',
-  ]);
-
-  const amountCol = findBestHeader(headers, [
-    'paid amount',
-    'chit amount',
-    'installment',
-    'amount',
-    'amt',
-    'value',
-  ]);
-
-  const phoneCol = findBestHeader(headers, [
-    'phone',
-    'mobile',
-    'contact',
-    'tel',
-    'whatsapp',
-  ]);
-
-  return {
-    chitNoCol,
-    nameCol,
-    statusCol,
-    amountCol,
-    phoneCol,
-  };
+  return false;
 }
 
 export async function parseExcelFile(file: File): Promise<ParsedExcelSheet> {
@@ -161,138 +128,339 @@ export async function parseExcelFile(file: File): Promise<ParsedExcelSheet> {
   const worksheet = workbook.Sheets[sheetName];
   const rawMatrix = XLSX.utils.sheet_to_json<unknown[]>(worksheet, { header: 1, defval: '' });
 
+  if (rawMatrix.length === 0) {
+    throw new Error('The uploaded sheet is empty.');
+  }
+
+  // Detect header row within first 5 rows
   let headerRowIndex = 0;
-  for (let i = 0; i < Math.min(rawMatrix.length, 10); i++) {
-    const nonEmptyCount = (rawMatrix[i] || []).filter((c) => String(c ?? '').trim() !== '').length;
-    if (nonEmptyCount >= 2) {
+  for (let i = 0; i < Math.min(rawMatrix.length, 5); i++) {
+    const row = rawMatrix[i] || [];
+    const nonEmpty = row.filter((c) => String(c ?? '').trim() !== '').length;
+    if (nonEmpty >= 2) {
       headerRowIndex = i;
       break;
     }
   }
 
   const headerRow = rawMatrix[headerRowIndex] || [];
-  const headers = headerRow
-    .map((cell, idx) => {
-      const text = String(cell ?? '').trim();
-      return text || `Column ${idx + 1}`;
-    })
-    .filter((h, idx, arr) => h !== '' && arr.indexOf(h) === idx);
-
-  if (headers.length === 0) {
-    throw new Error('Could not find column headers in the Excel file.');
+  let maxCols = headerRow.length;
+  for (let r = headerRowIndex + 1; r < Math.min(rawMatrix.length, headerRowIndex + 50); r++) {
+    if ((rawMatrix[r] || []).length > maxCols) {
+      maxCols = (rawMatrix[r] || []).length;
+    }
   }
+  maxCols = Math.max(maxCols, 17); // Ensure at least Col A..Q are selectable
 
-  const rows: Record<string, unknown>[] = [];
-  for (let r = headerRowIndex + 1; r < rawMatrix.length; r++) {
-    const rowArr = rawMatrix[r] || [];
-    const hasValue = rowArr.some((cell) => String(cell ?? '').trim() !== '');
-    if (!hasValue) continue;
+  const headers = Array.from({ length: maxCols }, (_, idx) => {
+    const letter = indexToColLetter(idx);
+    const label = String(headerRow[idx] ?? '').trim() || `Column ${letter}`;
+    return { index: idx, letter, label };
+  });
 
-    const record: Record<string, unknown> = {};
-    headers.forEach((header, cIdx) => {
-      record[header] = rowArr[cIdx] ?? '';
-    });
-    rows.push(record);
-  }
+  const dataRows = rawMatrix
+    .slice(headerRowIndex + 1)
+    .filter((row) => (row || []).some((cell) => String(cell ?? '').trim() !== ''));
 
-  if (rows.length === 0) {
+  if (dataRows.length === 0) {
     throw new Error('No member rows found below the header row.');
   }
+
+  // Strictly default to Column A (0 = RD/Chit No), Column C (2 = Member Name), Column Q (16 = Paid/Not Paid)
+  // If sheet has fewer than 17 columns, fall back to a detected status header so smaller sheets also work.
+  const hasColQ = dataRows.some((r) => String(r[16] ?? '').trim() !== '') || String(headerRow[16] ?? '').trim() !== '';
+  let statusColIndex = 16; // Col Q
+  if (!hasColQ) {
+    const found = headers.find((h) =>
+      /paid|status|payment/i.test(h.label)
+    );
+    if (found) statusColIndex = found.index;
+  }
+
+  const presentColHeader = headers.find((h) =>
+    /present|attend|comer/i.test(h.label)
+  );
 
   return {
     fileName: file.name,
     sheetName,
     headers,
-    rows,
-    detectedMapping: detectColumnMapping(headers),
+    rawRows: dataRows,
+    detectedMapping: {
+      chitNoColIndex: 0, // Column A
+      nameColIndex: headers.length > 2 ? 2 : Math.min(1, headers.length - 1), // Column C
+      statusColIndex, // Column Q
+      presentColIndex: presentColHeader ? presentColHeader.index : -1,
+    },
   };
 }
 
-export function mapRowsToMembers(
-  rows: Record<string, unknown>[],
+export function validateExcelRows(
+  rawRows: unknown[][],
   mapping: ColumnMapping
-): ChitMember[] {
-  const members: ChitMember[] = [];
-  const seen = new Set<string>();
+): {
+  previewRows: ExcelPreviewRow[];
+  duplicateCount: number;
+  blankNameCount: number;
+  invalidStatusCount: number;
+  paidCount: number;
+  unpaidCount: number;
+} {
+  const numberCounts = new Map<string, number>();
 
-  rows.forEach((row, index) => {
-    const rawNo = mapping.chitNoCol ? String(row[mapping.chitNoCol] ?? '').trim() : '';
-    const rawName = mapping.nameCol ? String(row[mapping.nameCol] ?? '').trim() : '';
-    const chitNo = rawNo || (rawName ? `#${index + 1}` : '');
-    if (!chitNo) return;
-
-    const statusEvaluation = mapping.statusCol
-      ? evaluatePaidStatus(row[mapping.statusCol])
-      : { paid: true, rawStatus: 'Paid' };
-
-    const amount = mapping.amountCol ? String(row[mapping.amountCol] ?? '').trim() : '';
-    const phone = mapping.phoneCol ? String(row[mapping.phoneCol] ?? '').trim() : '';
-
-    let uniqueId = `${chitNo}-${index}`;
-    while (seen.has(uniqueId)) {
-      uniqueId = `${uniqueId}-dup`;
+  rawRows.forEach((row) => {
+    const no = String(row[mapping.chitNoColIndex] ?? '').trim();
+    if (no) {
+      const key = no.toLowerCase();
+      numberCounts.set(key, (numberCounts.get(key) || 0) + 1);
     }
-    seen.add(uniqueId);
-
-    members.push({
-      id: uniqueId,
-      chitNo,
-      name: rawName || `Member ${chitNo}`,
-      paid: statusEvaluation.paid,
-      rawStatus: statusEvaluation.rawStatus,
-      amount: amount || undefined,
-      phone: phone || undefined,
-      excludedManually: false,
-    });
   });
 
-  return members;
+  let duplicateCount = 0;
+  let blankNameCount = 0;
+  let invalidStatusCount = 0;
+  let paidCount = 0;
+  let unpaidCount = 0;
+
+  const previewRows: ExcelPreviewRow[] = rawRows.map((row, idx) => {
+    const chitNo = String(row[mapping.chitNoColIndex] ?? '').trim();
+    const name = String(row[mapping.nameColIndex] ?? '').trim();
+    const statusEval = evaluatePaidStatusStrict(row[mapping.statusColIndex]);
+    const present =
+      mapping.presentColIndex >= 0
+        ? evaluatePresentStatus(row[mapping.presentColIndex])
+        : false;
+
+    const isDuplicateNo = chitNo ? (numberCounts.get(chitNo.toLowerCase()) || 0) > 1 : true;
+    const isBlankName = name.length === 0;
+    const isInvalidStatus = statusEval.isInvalidStatus;
+    const hasIssue = isDuplicateNo || isBlankName || isInvalidStatus;
+
+    if (isDuplicateNo) duplicateCount++;
+    if (isBlankName) blankNameCount++;
+    if (isInvalidStatus) invalidStatusCount++;
+    if (statusEval.paid) paidCount++;
+    else unpaidCount++;
+
+    return {
+      rowNumber: idx + 1,
+      chitNo: chitNo || `ROW-${idx + 1}`,
+      name,
+      rawStatus: statusEval.rawStatus,
+      paid: statusEval.paid,
+      present,
+      isDuplicateNo,
+      isBlankName,
+      isInvalidStatus,
+      hasIssue,
+    };
+  });
+
+  return {
+    previewRows,
+    duplicateCount,
+    blankNameCount,
+    invalidStatusCount,
+    paidCount,
+    unpaidCount,
+  };
+}
+
+export function previewRowsToMembers(previewRows: ExcelPreviewRow[]): ChitMember[] {
+  return previewRows.map((row, idx) => ({
+    id: `imp-${row.chitNo}-${idx}-${Date.now().toString(36)}`,
+    chitNo: row.chitNo,
+    name: row.name || `Member ${row.chitNo}`,
+    paid: row.paid,
+    present: row.present,
+    rawStatus: row.rawStatus,
+    excludedManually: false,
+  }));
 }
 
 export function downloadSampleExcel() {
-  const sampleRows = [
-    { 'Chit No': 'CH-101', 'Member Name': 'Arun Kumar', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11201' },
-    { 'Chit No': 'CH-102', 'Member Name': 'Priya Nair', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11202' },
-    { 'Chit No': 'CH-103', 'Member Name': 'Karthik Rajan', 'Payment Status': 'Unpaid', 'Installment': '₹10,000', 'Phone': '98401 11203' },
-    { 'Chit No': 'CH-104', 'Member Name': 'Meenakshi S', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11204' },
-    { 'Chit No': 'CH-105', 'Member Name': 'Vijay Anand', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11205' },
-    { 'Chit No': 'CH-106', 'Member Name': 'Deepa Lakshmi', 'Payment Status': 'Pending', 'Installment': '₹10,000', 'Phone': '98401 11206' },
-    { 'Chit No': 'CH-107', 'Member Name': 'Suresh Babu', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11207' },
-    { 'Chit No': 'CH-108', 'Member Name': 'Kavitha Devi', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11208' },
-    { 'Chit No': 'CH-109', 'Member Name': 'Ramesh Iyer', 'Payment Status': 'Unpaid', 'Installment': '₹10,000', 'Phone': '98401 11209' },
-    { 'Chit No': 'CH-110', 'Member Name': 'Anitha Menon', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11210' },
-    { 'Chit No': 'CH-111', 'Member Name': 'Prakash Rao', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11211' },
-    { 'Chit No': 'CH-112', 'Member Name': 'Nandini K', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11212' },
-    { 'Chit No': 'CH-113', 'Member Name': 'Ganesh Murthy', 'Payment Status': 'Due', 'Installment': '₹10,000', 'Phone': '98401 11213' },
-    { 'Chit No': 'CH-114', 'Member Name': 'Swathi Varma', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11214' },
-    { 'Chit No': 'CH-115', 'Member Name': 'Harish Krishnan', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11215' },
-    { 'Chit No': 'CH-116', 'Member Name': 'Revathi Mohan', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11216' },
-    { 'Chit No': 'CH-117', 'Member Name': 'Bala Subramanian', 'Payment Status': 'Not Paid', 'Installment': '₹10,000', 'Phone': '98401 11217' },
-    { 'Chit No': 'CH-118', 'Member Name': 'Divya Bharathi', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11218' },
-    { 'Chit No': 'CH-119', 'Member Name': 'Manoj Kumar', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11219' },
-    { 'Chit No': 'CH-120', 'Member Name': 'Shalini Patel', 'Payment Status': 'Paid', 'Installment': '₹10,000', 'Phone': '98401 11220' },
+  const names = [
+    'Arun Kumar', 'Priya Nair', 'Karthik Rajan', 'Meenakshi S', 'Vijay Anand',
+    'Deepa Lakshmi', 'Suresh Babu', 'Kavitha Devi', 'Ramesh Iyer', 'Anitha Menon',
+    'Prakash Rao', 'Nandini K', 'Ganesh Murthy', 'Swathi Varma', 'Harish Krishnan',
+    'Revathi Mohan', 'Bala Subramanian', 'Divya Bharathi', 'Manoj Kumar', 'Shalini Patel',
   ];
 
-  const ws = XLSX.utils.json_to_sheet(sampleRows);
+  // Build explicit 18-column A..R matrix so Col A = RD/Chit No, Col C = Member Name, Col Q = Paid/Not Paid
+  const header = [
+    'RD / Chit No', // A (0)
+    'Group',        // B (1)
+    'Member Name',  // C (2)
+    'Plan',         // D (3)
+    'Slot 5', 'Slot 6', 'Slot 7', 'Slot 8', 'Slot 9', 'Slot 10',
+    'Slot 11', 'Slot 12', 'Slot 13', 'Slot 14', 'Slot 15', 'Slot 16',
+    'Paid / Not Paid', // Q (16)
+    'Attendance',      // R (17)
+  ];
+
+  const rows: string[][] = [header];
+  for (let i = 1; i <= 1400; i++) {
+    const isUnpaid = i % 7 === 0 || i % 23 === 0;
+    const paidText = isUnpaid ? (i % 14 === 0 ? 'Pending' : 'Not Paid') : 'Paid';
+    const isPresent = !isUnpaid && i % 17 === 0;
+    rows.push([
+      String(i),
+      'Group A',
+      names[(i - 1) % names.length],
+      '₹10,000',
+      '', '', '', '', '', '', '', '', '', '', '', '',
+      paidText,
+      isPresent ? 'Present' : 'Not Present',
+    ]);
+  }
+
+  const ws = XLSX.utils.aoa_to_sheet(rows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Chit Members');
-  XLSX.writeFile(wb, 'sample_chit_fund_members.xlsx');
+  XLSX.writeFile(wb, 'panasuna_1400_members_A_C_Q.xlsx');
 }
 
-export function exportWinnersExcel(winners: DrawWinner[], groupTitle: string) {
-  const rows = winners.map((w) => ({
-    'Round': w.roundNumber,
-    'Chit No': w.chitNo,
+export function getRoundSummaryCounts(winners: DrawWinner[], targets: RoundTargets) {
+  const prizeCount = winners.filter((w) => w.prizeCategory === 'prize').length;
+  const nonComerCount = winners.filter((w) => w.prizeCategory === 'consolation_non_comers').length;
+  const presentCount = winners.filter((w) => w.prizeCategory === 'consolation_present').length;
+  const totalCount = winners.length;
+
+  return {
+    prizeCount,
+    nonComerCount,
+    presentCount,
+    totalCount,
+    targets,
+  };
+}
+
+export function exportMonthlyReportExcel(
+  winners: DrawWinner[],
+  monthLabel: string,
+  targets: RoundTargets
+) {
+  const counts = getRoundSummaryCounts(winners, targets);
+  const reportRows = winners.map((w) => ({
+    'Month / Lot Date': w.monthLabel,
+    'Member Number': w.chitNo,
     'Member Name': w.name,
-    'Amount': w.amount || '-',
-    'Strike Power (%)': w.powerPercent,
-    'Peak Speed (RPM)': w.peakRpm,
+    'Paid Status': w.paid ? 'Paid' : 'Not Paid',
+    'Present / Non-Present Status': w.present ? 'Present' : 'Not Present',
+    'Prize Category': w.prizeCategoryLabel,
+    'Round Result': w.roundResult,
     'Drawn At': new Date(w.timestamp).toLocaleString(),
   }));
 
-  const ws = XLSX.utils.json_to_sheet(rows);
+  const summaryRows = [
+    { Metric: 'Month / Lot Date', Count: monthLabel },
+    { Metric: 'Prize winners', Count: counts.prizeCount },
+    { Metric: 'Consolation — non-comers', Count: counts.nonComerCount },
+    { Metric: 'Consolation — present members', Count: counts.presentCount },
+    { Metric: 'Total winners', Count: counts.totalCount },
+  ];
+
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Draw Winners');
-  const safeName = groupTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'chit_draw';
-  XLSX.writeFile(wb, `${safeName}_winners.xlsx`);
+  const wsWinners = XLSX.utils.json_to_sheet(reportRows);
+  const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
+  XLSX.utils.book_append_sheet(wb, wsWinners, 'Monthly Winners Report');
+  XLSX.utils.book_append_sheet(wb, wsSummary, 'Summary');
+
+  const safeMonth = monthLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  XLSX.writeFile(wb, `panasuna_winners_${safeMonth}.xlsx`);
+}
+
+export function exportMonthlyReportCsv(winners: DrawWinner[], monthLabel: string) {
+  const headers = [
+    'Month / Lot Date',
+    'Member Number',
+    'Member Name',
+    'Paid Status',
+    'Present / Non-Present Status',
+    'Prize Category',
+    'Round Result',
+    'Drawn At',
+  ];
+
+  const escapeCsv = (val: string) => `"${val.replace(/"/g, '""')}"`;
+
+  const lines = [
+    headers.map(escapeCsv).join(','),
+    ...winners.map((w) =>
+      [
+        w.monthLabel,
+        w.chitNo,
+        w.name,
+        w.paid ? 'Paid' : 'Not Paid',
+        w.present ? 'Present' : 'Not Present',
+        w.prizeCategoryLabel,
+        w.roundResult,
+        new Date(w.timestamp).toLocaleString(),
+      ]
+        .map((v) => escapeCsv(String(v)))
+        .join(',')
+    ),
+  ];
+
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const safeMonth = monthLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  a.href = url;
+  a.download = `panasuna_winners_${safeMonth}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function exportMonthlyReportPdf(
+  winners: DrawWinner[],
+  monthLabel: string,
+  targets: RoundTargets
+) {
+  const counts = getRoundSummaryCounts(winners, targets);
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+
+  doc.setFontSize(18);
+  doc.setTextColor(6, 78, 59);
+  doc.text('Panasuna Chit Funds — Monthly Winners Report', 40, 44);
+
+  doc.setFontSize(11);
+  doc.setTextColor(51, 65, 85);
+  doc.text(
+    `Lot Month: ${monthLabel}   |   Prize winners: ${counts.prizeCount}   |   Consolation — non-comers: ${counts.nonComerCount}   |   Consolation — present members: ${counts.presentCount}   |   Total winners: ${counts.totalCount}`,
+    40,
+    66
+  );
+
+  autoTable(doc, {
+    startY: 84,
+    head: [
+      [
+        'Month / Lot Date',
+        'Member No',
+        'Member Name',
+        'Paid Status',
+        'Attendance',
+        'Prize Category',
+        'Round Result',
+      ],
+    ],
+    body: winners.map((w) => [
+      w.monthLabel,
+      w.chitNo,
+      w.name,
+      w.paid ? 'Paid' : 'Not Paid',
+      w.present ? 'Present' : 'Not Present',
+      w.prizeCategoryLabel,
+      w.roundResult,
+    ]),
+    styles: { fontSize: 9, cellPadding: 6 },
+    headStyles: { fillColor: [6, 78, 59], textColor: 255, fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+  });
+
+  const safeMonth = monthLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  doc.save(`panasuna_winners_${safeMonth}.pdf`);
 }

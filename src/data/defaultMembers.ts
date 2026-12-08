@@ -1,32 +1,51 @@
-import type { ChitConfig, ChitMember } from '../types/chit';
+import type { ChitConfig, ChitMember, RoundTargets } from '../types/chit';
 
 export const DEFAULT_CONFIG: ChitConfig = {
   companyTitle: 'Panasuna Chit Funds',
-  chitGroupName: 'Panasuna Chit Funds · Monthly Draw',
-  drawRoundLabel: 'Installment #12',
+  chitGroupName: 'Panasuna Chit Funds · Grand Monthly Draw',
   soundEnabled: true,
-  removeWinnerAfterDraw: false,
 };
 
-export const DEFAULT_MEMBERS: ChitMember[] = [
-  { id: 'def-101', chitNo: '101', name: 'Arun Kumar', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
-  { id: 'def-102', chitNo: '102', name: 'Priya Nair', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
-  { id: 'def-103', chitNo: '103', name: 'Karthik Rajan', paid: false, rawStatus: 'Unpaid', amount: '₹10,000' },
-  { id: 'def-104', chitNo: '104', name: 'Meenakshi S', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
-  { id: 'def-105', chitNo: '105', name: 'Vijay Anand', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
-  { id: 'def-106', chitNo: '106', name: 'Deepa Lakshmi', paid: false, rawStatus: 'Pending', amount: '₹10,000' },
-  { id: 'def-107', chitNo: '107', name: 'Suresh Babu', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
-  { id: 'def-108', chitNo: '108', name: 'Kavitha Devi', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
-  { id: 'def-109', chitNo: '109', name: 'Ramesh Iyer', paid: false, rawStatus: 'Unpaid', amount: '₹10,000' },
-  { id: 'def-110', chitNo: '110', name: 'Anitha Menon', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
-  { id: 'def-111', chitNo: '111', name: 'Prakash Rao', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
-  { id: 'def-112', chitNo: '112', name: 'Nandini K', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
-  { id: 'def-113', chitNo: '113', name: 'Ganesh Murthy', paid: false, rawStatus: 'Due', amount: '₹10,000' },
-  { id: 'def-114', chitNo: '114', name: 'Swathi Varma', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
-  { id: 'def-115', chitNo: '115', name: 'Harish Krishnan', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
-  { id: 'def-116', chitNo: '116', name: 'Revathi Mohan', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
-  { id: 'def-117', chitNo: '117', name: 'Bala Subramanian', paid: false, rawStatus: 'Not Paid', amount: '₹10,000' },
-  { id: 'def-118', chitNo: '118', name: 'Divya Bharathi', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
-  { id: 'def-119', chitNo: '119', name: 'Manoj Kumar', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
-  { id: 'def-120', chitNo: '120', name: 'Shalini Patel', paid: true, rawStatus: 'Paid', amount: '₹10,000' },
+export const DEFAULT_ROUND_TARGETS: RoundTargets = {
+  prize: 4,
+  consolation_non_comers: 7,
+  consolation_present: 8,
+};
+
+const FIRST_NAMES = [
+  'Arun', 'Priya', 'Karthik', 'Meenakshi', 'Vijay', 'Deepa', 'Suresh', 'Kavitha',
+  'Ramesh', 'Anitha', 'Prakash', 'Nandini', 'Ganesh', 'Swathi', 'Harish', 'Revathi',
+  'Bala', 'Divya', 'Manoj', 'Shalini', 'Senthil', 'Lakshmi', 'Dinesh', 'Keerthi',
+  'Mohan', 'Vidya', 'Ashok', 'Pooja', 'Naveen', 'Sandhya', 'Rajesh', 'Preethi',
 ];
+
+const LAST_INITIALS = [
+  'K', 'R', 'S', 'M', 'V', 'N', 'P', 'B', 'A', 'T', 'G', 'L',
+];
+
+export function createDefault1400Members(): ChitMember[] {
+  const list: ChitMember[] = [];
+  for (let i = 1; i <= 1400; i++) {
+    // ~85% Paid (~1,190), ~15% Not Paid (~210)
+    const isUnpaid = i % 7 === 0 || i % 23 === 0;
+    const paid = !isUnpaid;
+    // Around ~70 paid members marked as Present (within 75 max consolation limit), rest Not Present
+    const present = paid && i % 17 === 0;
+    const first = FIRST_NAMES[(i * 7) % FIRST_NAMES.length];
+    const last = LAST_INITIALS[(i * 3) % LAST_INITIALS.length];
+
+    list.push({
+      id: `pan-${i}`,
+      chitNo: String(i),
+      name: `${first} ${last}.`,
+      paid,
+      present,
+      rawStatus: paid ? 'Paid' : i % 14 === 0 ? 'Pending' : 'Not Paid',
+      amount: '₹10,000',
+      excludedManually: false,
+    });
+  }
+  return list;
+}
+
+export const DEFAULT_MEMBERS: ChitMember[] = createDefault1400Members();

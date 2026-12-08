@@ -1,8 +1,13 @@
+export type DrawRoundType = 'prize' | 'consolation_non_comers' | 'consolation_present';
+
+export type BubbleFilterType = 'all' | 'paid' | 'not_paid' | 'present' | 'not_present';
+
 export interface ChitMember {
   id: string;
   chitNo: string;
   name: string;
   paid: boolean;
+  present: boolean;
   rawStatus: string;
   amount?: string;
   phone?: string;
@@ -13,6 +18,13 @@ export interface DrawWinner {
   id: string;
   chitNo: string;
   name: string;
+  paid: boolean;
+  present: boolean;
+  prizeCategory: DrawRoundType;
+  prizeCategoryLabel: string;
+  roundResult: string;
+  monthKey: string;
+  monthLabel: string;
   amount?: string;
   powerPercent: number;
   peakRpm: number;
@@ -20,26 +32,50 @@ export interface DrawWinner {
   roundNumber: number;
 }
 
+export interface RoundTargets {
+  prize: number;
+  consolation_non_comers: number;
+  consolation_present: number;
+}
+
+export interface MonthlyLotData {
+  monthKey: string;
+  members: ChitMember[];
+  winners: DrawWinner[];
+  roundTargets: RoundTargets;
+  sourceFileName: string;
+}
+
 export interface ChitConfig {
   companyTitle: string;
   chitGroupName: string;
-  drawRoundLabel: string;
   soundEnabled: boolean;
-  removeWinnerAfterDraw: boolean;
 }
 
 export interface ColumnMapping {
-  chitNoCol: string;
-  nameCol: string;
-  statusCol: string;
-  amountCol: string;
-  phoneCol: string;
+  chitNoColIndex: number;
+  nameColIndex: number;
+  statusColIndex: number;
+  presentColIndex: number; // -1 if none
+}
+
+export interface ExcelPreviewRow {
+  rowNumber: number;
+  chitNo: string;
+  name: string;
+  rawStatus: string;
+  paid: boolean;
+  present: boolean;
+  isDuplicateNo: boolean;
+  isBlankName: boolean;
+  isInvalidStatus: boolean;
+  hasIssue: boolean;
 }
 
 export interface ParsedExcelSheet {
   fileName: string;
   sheetName: string;
-  headers: string[];
-  rows: Record<string, unknown>[];
+  headers: { index: number; letter: string; label: string }[];
+  rawRows: unknown[][];
   detectedMapping: ColumnMapping;
 }
