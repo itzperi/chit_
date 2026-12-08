@@ -66,8 +66,8 @@ export const CustomerPreviewModal: React.FC<CustomerPreviewModalProps> = ({
       title: '3. Consolation — Present (Max 75)',
       count: summaryCounts.presentCount,
       target: roundTargets.consolation_present,
-      available: Math.min(roundTargets.presentWheelLimit || 50, eligibleCounts.presentEligible),
-      hint: 'Paid & Present (Big Wheel)',
+      available: Math.max(0, (roundTargets.presentWheelLimit || 50) - summaryCounts.presentCount),
+      hint: `Present Wheel: 1 to ${roundTargets.presentWheelLimit || 50}`,
     },
   ];
 

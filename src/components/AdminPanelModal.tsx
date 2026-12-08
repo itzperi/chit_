@@ -97,6 +97,17 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   // Draft states: edits & Excel uploads only push to the live spinning wheel when Save is clicked!
   const [draftConfig, setDraftConfig] = useState<ChitConfig>(config);
   const [draftTargets, setDraftTargets] = useState<RoundTargets>(roundTargets);
+  const [targetInputs, setTargetInputs] = useState<{
+    prize: string;
+    consolation_non_comers: string;
+    consolation_present: string;
+    presentWheelLimit: string;
+  }>({
+    prize: String(roundTargets.prize),
+    consolation_non_comers: String(roundTargets.consolation_non_comers),
+    consolation_present: String(roundTargets.consolation_present),
+    presentWheelLimit: String(roundTargets.presentWheelLimit || 50),
+  });
   const [draftMembers, setDraftMembers] = useState<ChitMember[]>(allMembers);
   const [draftFileName, setDraftFileName] = useState<string | undefined>(undefined);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
@@ -117,11 +128,18 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setDraftConfig(config);
-      setDraftTargets({
+      const nextT: RoundTargets = {
         prize: roundTargets.prize,
         consolation_non_comers: roundTargets.consolation_non_comers,
         consolation_present: roundTargets.consolation_present,
         presentWheelLimit: roundTargets.presentWheelLimit || 50,
+      };
+      setDraftTargets(nextT);
+      setTargetInputs({
+        prize: String(nextT.prize),
+        consolation_non_comers: String(nextT.consolation_non_comers),
+        consolation_present: String(nextT.consolation_present),
+        presentWheelLimit: String(nextT.presentWheelLimit),
       });
       setDraftMembers(allMembers);
       setDraftFileName(undefined);
@@ -181,15 +199,31 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     }
   };
 
+  const parseClampedTargets = (): RoundTargets => {
+    const p = Math.max(1, Math.min(200, Number.parseInt(targetInputs.prize, 10) || 1));
+    const nc = Math.max(0, Math.min(500, Number.parseInt(targetInputs.consolation_non_comers, 10) || 0));
+    const pr = Math.max(0, Math.min(75, Number.parseInt(targetInputs.consolation_present, 10) || 0));
+    const pwl = Math.max(1, Math.min(75, Number.parseInt(targetInputs.presentWheelLimit, 10) || 50));
+    return {
+      prize: p,
+      consolation_non_comers: nc,
+      consolation_present: pr,
+      presentWheelLimit: pwl,
+    };
+  };
+
   const handleSaveNow = (closeAfter = false) => {
+    const parsedTargets = parseClampedTargets();
+    setDraftTargets(parsedTargets);
+    setTargetInputs({
+      prize: String(parsedTargets.prize),
+      consolation_non_comers: String(parsedTargets.consolation_non_comers),
+      consolation_present: String(parsedTargets.consolation_present),
+      presentWheelLimit: String(parsedTargets.presentWheelLimit),
+    });
     onSaveAdminChanges({
       config: draftConfig,
-      roundTargets: {
-        prize: Math.max(1, draftTargets.prize),
-        consolation_non_comers: Math.max(0, draftTargets.consolation_non_comers),
-        consolation_present: Math.min(75, Math.max(0, draftTargets.consolation_present)),
-        presentWheelLimit: Math.min(75, Math.max(1, draftTargets.presentWheelLimit || 50)),
-      },
+      roundTargets: parsedTargets,
       members: draftMembers,
       uploadedFileName: draftFileName,
     });
@@ -364,7 +398,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 Chakkaravarthy · Maharaaja · Prince Finance — Admin Panel
               </h2>
               <p className="text-xs text-slate-500 tabular-nums">
-                Lot: {monthLabel} · {paidMembersDraft.length} Paid (only Paid enter wheel) · {presentPaidDraftCount} Present Paid · {draftMembers.length} Total
+                Lot: {monthLabel} · Master: {paidMembersDraft.length} Paid · {draftMembers.length - paidMembersDraft.length} Not Paid · {draftMembers.length} Total (Only Paid enter wheel)
               </p>
             </div>
           </div>
@@ -452,8 +486,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
               {hasUnsavedChanges ? (
                 <span>
                   {draftFileName
-                    ? `Excel "${draftFileName}" loaded (${paidMembersDraft.length} Paid eligible). Click "Save & Update Wheel" to apply changes to the spinning wheel.`
-                    : 'You have unsaved edits. Click "Save & Update Wheel" so the live spinning wheel updates.'}
+                    ? `Excel "${draftFileName}" loaded (${paidMembersDraft.length} Paid eligible). Click "Save" below to update the spinning wheel.`
+                    : 'You have unsaved edits. Click "Save" below to update the live spinning wheel.'}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 font-semibold">
@@ -584,17 +618,22 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         1. Prize Winners
                       </label>
                       <input
-                        type="number"
-                        min={1}
-                        max={200}
-                        value={draftTargets.prize}
+                        type="text"
+                        inputMode="numeric"
+                        value={targetInputs.prize}
                         onChange={(e) => {
-                          setDraftTargets({
-                            ...draftTargets,
-                            prize: Math.max(1, Number(e.target.value) || 1),
-                          });
+                          const raw = e.target.value.replace(/[^0-9]/g, '');
+                          setTargetInputs((prev) => ({ ...prev, prize: raw }));
+                          if (raw !== '') {
+                            setDraftTargets((prev) => ({ ...prev, prize: Math.max(1, Number(raw)) }));
+                          }
                           setHasUnsavedChanges(true);
                           setJustSavedBanner(false);
+                        }}
+                        onBlur={() => {
+                          const val = Math.max(1, Math.min(200, Number.parseInt(targetInputs.prize, 10) || 1));
+                          setTargetInputs((prev) => ({ ...prev, prize: String(val) }));
+                          setDraftTargets((prev) => ({ ...prev, prize: val }));
                         }}
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg font-mono tabular-nums"
                       />
@@ -604,17 +643,25 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         2. Non-Comers
                       </label>
                       <input
-                        type="number"
-                        min={0}
-                        max={500}
-                        value={draftTargets.consolation_non_comers}
+                        type="text"
+                        inputMode="numeric"
+                        value={targetInputs.consolation_non_comers}
                         onChange={(e) => {
-                          setDraftTargets({
-                            ...draftTargets,
-                            consolation_non_comers: Math.max(0, Number(e.target.value) || 0),
-                          });
+                          const raw = e.target.value.replace(/[^0-9]/g, '');
+                          setTargetInputs((prev) => ({ ...prev, consolation_non_comers: raw }));
+                          if (raw !== '') {
+                            setDraftTargets((prev) => ({
+                              ...prev,
+                              consolation_non_comers: Math.max(0, Number(raw)),
+                            }));
+                          }
                           setHasUnsavedChanges(true);
                           setJustSavedBanner(false);
+                        }}
+                        onBlur={() => {
+                          const val = Math.max(0, Math.min(500, Number.parseInt(targetInputs.consolation_non_comers, 10) || 0));
+                          setTargetInputs((prev) => ({ ...prev, consolation_non_comers: String(val) }));
+                          setDraftTargets((prev) => ({ ...prev, consolation_non_comers: val }));
                         }}
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg font-mono tabular-nums"
                       />
@@ -624,17 +671,25 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         3. Present Winners
                       </label>
                       <input
-                        type="number"
-                        min={0}
-                        max={75}
-                        value={draftTargets.consolation_present}
+                        type="text"
+                        inputMode="numeric"
+                        value={targetInputs.consolation_present}
                         onChange={(e) => {
-                          setDraftTargets({
-                            ...draftTargets,
-                            consolation_present: Math.min(75, Math.max(0, Number(e.target.value) || 0)),
-                          });
+                          const raw = e.target.value.replace(/[^0-9]/g, '');
+                          setTargetInputs((prev) => ({ ...prev, consolation_present: raw }));
+                          if (raw !== '') {
+                            setDraftTargets((prev) => ({
+                              ...prev,
+                              consolation_present: Math.min(75, Math.max(0, Number(raw))),
+                            }));
+                          }
                           setHasUnsavedChanges(true);
                           setJustSavedBanner(false);
+                        }}
+                        onBlur={() => {
+                          const val = Math.max(0, Math.min(75, Number.parseInt(targetInputs.consolation_present, 10) || 0));
+                          setTargetInputs((prev) => ({ ...prev, consolation_present: String(val) }));
+                          setDraftTargets((prev) => ({ ...prev, consolation_present: val }));
                         }}
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg font-mono tabular-nums"
                       />
@@ -644,24 +699,33 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         Present Wheel (N)
                       </label>
                       <input
-                        type="number"
-                        min={1}
-                        max={75}
-                        value={draftTargets.presentWheelLimit}
+                        type="text"
+                        inputMode="numeric"
+                        value={targetInputs.presentWheelLimit}
                         onChange={(e) => {
-                          setDraftTargets({
-                            ...draftTargets,
-                            presentWheelLimit: Math.min(75, Math.max(1, Number(e.target.value) || 1)),
-                          });
+                          const raw = e.target.value.replace(/[^0-9]/g, '');
+                          setTargetInputs((prev) => ({ ...prev, presentWheelLimit: raw }));
+                          if (raw !== '') {
+                            setDraftTargets((prev) => ({
+                              ...prev,
+                              presentWheelLimit: Math.min(75, Math.max(1, Number(raw))),
+                            }));
+                          }
                           setHasUnsavedChanges(true);
                           setJustSavedBanner(false);
                         }}
+                        onBlur={() => {
+                          const val = Math.max(1, Math.min(75, Number.parseInt(targetInputs.presentWheelLimit, 10) || 50));
+                          setTargetInputs((prev) => ({ ...prev, presentWheelLimit: String(val) }));
+                          setDraftTargets((prev) => ({ ...prev, presentWheelLimit: val }));
+                        }}
+                        placeholder="1 - 75"
                         className="w-full px-2.5 py-1.5 text-xs bg-amber-50/70 border border-amber-300 rounded-lg font-mono font-bold text-amber-900 tabular-nums"
                       />
                     </div>
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    Present Wheel (N): e.g. enter <strong>50</strong> so only 50 Paid &amp; Present numbers appear on Round 3&apos;s big spinning wheel (Max 75).
+                    Present Wheel (N): type e.g. <strong>19</strong> or <strong>10</strong> (Max 75) to display numbers <strong>1 to N</strong> on Round 3&apos;s big spinning wheel.
                   </p>
                 </div>
               </div>
@@ -940,22 +1004,14 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
             <button
               type="button"
               onClick={() => handleSaveNow(false)}
-              className={`px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`px-5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                 hasUnsavedChanges
                   ? 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm'
-                  : 'bg-slate-800 hover:bg-slate-900 text-white'
+                  : 'bg-slate-900 hover:bg-slate-800 text-white'
               }`}
             >
               <Save className="w-3.5 h-3.5" />
-              Save &amp; Update Wheel
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSaveNow(true)}
-              className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              Save &amp; Return to Wheel
+              Save
             </button>
           </div>
         </div>

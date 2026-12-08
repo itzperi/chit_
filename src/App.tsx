@@ -171,12 +171,10 @@ export default function App() {
     [activeMonthKey]
   );
 
-  // Sync sound engine
   useEffect(() => {
     soundEngine.setEnabled(config.soundEnabled);
   }, [config.soundEnabled]);
 
-  // Persist monthly lots & config cleanly
   useEffect(() => {
     try {
       localStorage.setItem(LOTS_STORAGE_KEY, JSON.stringify(lotsByMonth));
@@ -187,7 +185,7 @@ export default function App() {
     }
   }, [lotsByMonth, config, activeMonthKey]);
 
-  // Pre-indexed cached pools (ONLY Paid members enter any spinning wheel or bubble draw pool)
+  // Pre-indexed pools: ONLY Paid members enter Rounds 1 & 2 bubbles
   const indexedPools = useMemo(() => {
     const members = currentLot.members;
     const paidAll: ChitMember[] = [];
@@ -230,6 +228,37 @@ export default function App() {
     };
   }, [currentLot.members]);
 
+  const presentWheelLimit = currentLot.roundTargets.presentWheelLimit || 50;
+
+  // Round 3 Wheel Pool: explicit 1..N numbers (e.g. if 19 is typed, numbers 1 to 19 appear on wheel)
+  const presentWheelTokens = useMemo<ChitMember[]>(() => {
+    const wonNumbers = new Set(
+      currentLot.winners
+        .filter(
+          (w) =>
+            w.prizeCategory === 'consolation_present' &&
+            w.id !== activeWinnerModal?.record.id
+        )
+        .map((w) => w.chitNo)
+    );
+    const tokens: ChitMember[] = [];
+    for (let i = 1; i <= presentWheelLimit; i++) {
+      const numStr = String(i);
+      if (!wonNumbers.has(numStr)) {
+        tokens.push({
+          id: `present-token-${i}`,
+          chitNo: numStr,
+          name: `Present Member #${i}`,
+          paid: true,
+          present: true,
+          rawStatus: 'Paid',
+          excludedManually: false,
+        });
+      }
+    }
+    return tokens;
+  }, [presentWheelLimit, currentLot.winners, activeWinnerModal?.record.id]);
+
   const summaryCounts = useMemo(
     () => getRoundSummaryCounts(currentLot.winners, currentLot.roundTargets),
     [currentLot.winners, currentLot.roundTargets]
@@ -238,8 +267,8 @@ export default function App() {
   const activeRoundPool = useMemo(() => {
     if (activeRound === 'prize') return indexedPools.paidEligible;
     if (activeRound === 'consolation_non_comers') return indexedPools.nonComersEligible;
-    return indexedPools.presentEligible;
-  }, [activeRound, indexedPools]);
+    return presentWheelTokens;
+  }, [activeRound, indexedPools, presentWheelTokens]);
 
   const activeRoundWinnersCount = useMemo(() => {
     if (activeRound === 'prize') return summaryCounts.prizeCount;
@@ -295,18 +324,19 @@ export default function App() {
 
   const handleRemoveAndContinue = useCallback(
     (memberId: string) => {
-      updateCurrentLot((lot) => ({
-        ...lot,
-        members: lot.members.map((m) =>
-          m.id === memberId ? { ...m, excludedManually: true } : m
-        ),
-      }));
+      if (!memberId.startsWith('present-token-')) {
+        updateCurrentLot((lot) => ({
+          ...lot,
+          members: lot.members.map((m) =>
+            m.id === memberId ? { ...m, excludedManually: true } : m
+          ),
+        }));
+      }
       setActiveWinnerModal(null);
     },
     [updateCurrentLot]
   );
 
-  // Delete Last Draw (e.g. undo mistake on round #4 and restore member to eligible pool)
   const handleDeleteLastDraw = useCallback(() => {
     updateCurrentLot((lot) => {
       if (lot.winners.length === 0) return lot;
@@ -324,7 +354,6 @@ export default function App() {
     setActiveWinnerModal(null);
   }, [updateCurrentLot]);
 
-  // Non-blocking background batch allotment when Admin clicks Save
   const handleBackgroundBatchImport = useCallback(
     (importedMembers: ChitMember[], fileName: string) => {
       if (batchTimerRef.current !== null) {
@@ -382,7 +411,6 @@ export default function App() {
     };
   }, []);
 
-  // Explicit Save handler from Admin Panel -> updates config, targets & live spinning wheel
   const handleSaveAdminChanges = useCallback(
     (payload: {
       config: ChitConfig;
@@ -408,25 +436,19 @@ export default function App() {
     [handleBackgroundBatchImport, updateCurrentLot]
   );
 
-  const presentWheelLimit = currentLot.roundTargets.presentWheelLimit || 50;
-  const presentAvailableOnWheel = Math.min(
-    presentWheelLimit,
-    indexedPools.presentEligible.length
-  );
-
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F7F9] text-slate-900">
-      {/* Top Bar Contract: 3 Clean Zones */}
+      {/* Compact Top Bar (48px) */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-6">
           <a
             href="#draw-stage"
-            className="font-display text-sm sm:text-base font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 truncate max-w-[240px] sm:max-w-none"
+            className="font-display text-sm sm:text-base font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 truncate max-w-[230px] sm:max-w-none"
           >
             Chakkaravarthy · Maharaaja · Prince Finance
           </a>
 
-          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600">
+          <nav className="hidden lg:flex items-center gap-6 text-xs font-semibold text-slate-600">
             <a
               href="#round-boxes"
               className="hover:text-slate-900 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
@@ -441,12 +463,11 @@ export default function App() {
             </a>
           </nav>
 
-          {/* Zone 3: Customer Preview Screen + Sound Toggle */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setIsPreviewScreenOpen(true)}
-              className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
               <Monitor className="w-3.5 h-3.5 text-amber-400" />
               Preview Screen
@@ -456,7 +477,7 @@ export default function App() {
               onClick={() =>
                 setConfig((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }))
               }
-              className="px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
               aria-label={config.soundEnabled ? 'Mute sound' : 'Enable sound'}
             >
               {config.soundEnabled ? (
@@ -477,16 +498,16 @@ export default function App() {
 
       {/* Non-Blocking Background Allotment Progress Banner */}
       {allotmentProgress && (
-        <div className="bg-emerald-900 text-white border-b border-emerald-800">
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="bg-emerald-900 text-white border-b border-emerald-800 shrink-0">
+          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2 font-medium tabular-nums">
-              <Loader2 className="w-4 h-4 animate-spin text-amber-300" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />
               <span>
                 Allotting numbers… {allotmentProgress.processed.toLocaleString()}/
                 {allotmentProgress.total.toLocaleString()} completed ({allotmentProgress.fileName})
               </span>
             </div>
-            <div className="w-48 h-2 bg-emerald-950 rounded-full overflow-hidden">
+            <div className="w-44 h-1.5 bg-emerald-950 rounded-full overflow-hidden">
               <div
                 className="h-full bg-amber-400 transition-all duration-150"
                 style={{
@@ -500,42 +521,42 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Public Screen: ONLY Company Details + 3 Round Boxes + Spinning Wheel */}
-      <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+      {/* Main Workspace: Company Details + 3 Round Boxes + Bigger Full-View Spinning Wheel */}
+      <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-4 space-y-4">
         {/* Company Details & 3 Round Boxes */}
         <section
           id="round-boxes"
-          className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4"
+          className="bg-white border border-slate-200 rounded-2xl px-4 sm:px-5 py-3.5 shadow-xs space-y-3"
         >
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div>
-              <h1 className="font-display text-lg sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+              <h1 className="font-display text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
                 {config.chitGroupName}
               </h1>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1 tabular-nums">
+              <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
                 <span className="font-semibold text-slate-700">{monthLabel}</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-semibold text-emerald-700">
                   {indexedPools.paidEligible.length} Paid Eligible
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>{indexedPools.counts.all} Total Numbers</span>
+                <span>{indexedPools.counts.all} Total</span>
               </div>
             </div>
 
             <div className="text-xs text-slate-500 tabular-nums">
               <span>Prize winners: <strong className="text-slate-900">{summaryCounts.prizeCount}</strong></span>
-              <span aria-hidden="true" className="mx-2 text-slate-300">·</span>
+              <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
               <span>Non-comers: <strong className="text-slate-900">{summaryCounts.nonComerCount}</strong></span>
-              <span aria-hidden="true" className="mx-2 text-slate-300">·</span>
+              <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
               <span>Present: <strong className="text-slate-900">{summaryCounts.presentCount}</strong></span>
-              <span aria-hidden="true" className="mx-2 text-slate-300">·</span>
+              <span aria-hidden="true" className="mx-1.5 text-slate-300">·</span>
               <span className="font-semibold text-emerald-800">Total: {summaryCounts.totalCount}</span>
             </div>
           </div>
 
-          {/* 3 Separate Draw Rounds Boxes */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+          {/* 3 Compact Round Boxes */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-1.5 border-t border-slate-100">
             {(
               [
                 {
@@ -543,21 +564,21 @@ export default function App() {
                   count: summaryCounts.prizeCount,
                   target: currentLot.roundTargets.prize,
                   poolSize: indexedPools.paidEligible.length,
-                  hint: 'Eligible paid members (3D Bubbles)',
+                  hint: '40 3D Bubbles · Paid RD Nos',
                 },
                 {
                   key: 'consolation_non_comers' as DrawRoundType,
                   count: summaryCounts.nonComerCount,
                   target: currentLot.roundTargets.consolation_non_comers,
                   poolSize: indexedPools.nonComersEligible.length,
-                  hint: 'Paid & Not Present (3D Bubbles)',
+                  hint: '40 3D Bubbles · Not Present Paid',
                 },
                 {
                   key: 'consolation_present' as DrawRoundType,
                   count: summaryCounts.presentCount,
                   target: currentLot.roundTargets.consolation_present,
-                  poolSize: presentAvailableOnWheel,
-                  hint: `Paid & Present (Big Wheel · ${presentWheelLimit} max)`,
+                  poolSize: presentWheelTokens.length,
+                  hint: `Big Wheel · 1 to ${presentWheelLimit}`,
                 },
               ]
             ).map((r) => {
@@ -567,7 +588,7 @@ export default function App() {
                   key={r.key}
                   type="button"
                   onClick={() => setActiveRound(r.key)}
-                  className={`p-3.5 rounded-xl border text-left transition-all ${
+                  className={`px-3 py-2 rounded-xl border text-left transition-all ${
                     selected
                       ? r.key === 'consolation_present'
                         ? 'bg-amber-50/70 border-amber-500 ring-2 ring-amber-400/25'
@@ -576,14 +597,14 @@ export default function App() {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-display text-xs sm:text-sm font-bold text-slate-900">
+                    <span className="font-display text-xs font-bold text-slate-900 truncate">
                       {ROUND_META[r.key].shortLabel}
                     </span>
-                    <span className="font-mono text-xs font-bold text-emerald-800 tabular-nums">
+                    <span className="font-mono text-xs font-bold text-emerald-800 tabular-nums shrink-0">
                       {r.count}/{r.target}
                     </span>
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-1.5 tabular-nums">
+                  <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums truncate">
                     {r.hint} · {r.poolSize} available
                   </div>
                 </button>
@@ -592,8 +613,8 @@ export default function App() {
           </div>
         </section>
 
-        {/* Spinning Wheel Stage (3D Jumping Soap Bubbles for 1 & 2, BIG Wheel for 3) */}
-        <section id="draw-stage">
+        {/* Spinning Wheel Stage (Fills remaining height cleanly so zero scroll is needed) */}
+        <section id="draw-stage" className="flex-1 min-h-0">
           <DrawSpinnerStage
             key={activeRound === 'consolation_present' ? 'present-big-wheel' : 'bubble-wheel'}
             roundType={activeRound}
@@ -621,20 +642,20 @@ export default function App() {
         </section>
       </main>
 
-      {/* Footer with Clickable Finance Group Logo -> Admin Panel */}
-      <footer className="bg-white border-t border-slate-200 mt-auto">
-        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+      {/* Compact Footer with Clickable Finance Group Logo -> Admin Panel */}
+      <footer className="bg-white border-t border-slate-200 shrink-0">
+        <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={() => setIsAdminModalOpen(true)}
-            className="group rounded-xl p-1.5 -ml-1.5 hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
+            className="group rounded-xl p-1 -ml-1 hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
             aria-label="Chakkaravarthy Finance, Maharaaja Finance, Prince Finance — Open Admin Panel"
             title="Open Admin Panel"
           >
-            <PanasunaLogo size="md" />
+            <PanasunaLogo size="sm" />
           </button>
 
-          <div className="text-xs text-slate-500 text-center sm:text-right">
+          <div className="text-xs text-slate-500 text-right hidden sm:block">
             <span>Only Paid members are eligible for draw rounds</span>
             <span aria-hidden="true" className="mx-2 text-slate-300">·</span>
             <span>{monthLabel}</span>
@@ -662,7 +683,7 @@ export default function App() {
         eligibleCounts={{
           paidEligible: indexedPools.paidEligible.length,
           nonComersEligible: indexedPools.nonComersEligible.length,
-          presentEligible: indexedPools.presentEligible.length,
+          presentEligible: presentWheelTokens.length,
         }}
       />
 

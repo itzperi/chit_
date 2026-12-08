@@ -203,9 +203,9 @@ export const PowerStrikeBar: React.FC<PowerStrikeBarProps> = ({
   };
 
   return (
-    <div className="flex flex-col items-center justify-between bg-white border border-slate-200 rounded-xl p-4 w-full lg:w-[220px] shrink-0 shadow-xs">
+    <div className="flex flex-col items-center justify-between bg-white border border-slate-200 rounded-xl p-3.5 w-full lg:w-[212px] shrink-0 shadow-xs">
       {/* Header Metric */}
-      <div className="w-full flex items-center justify-between border-b border-slate-100 pb-3 mb-3">
+      <div className="w-full flex items-center justify-between border-b border-slate-100 pb-2 mb-2">
         <div>
           <div className="text-xs font-medium text-slate-500">Strike Force</div>
           <div className="font-mono text-2xl font-bold text-slate-900 tabular-nums">
@@ -249,7 +249,7 @@ export const PowerStrikeBar: React.FC<PowerStrikeBarProps> = ({
           aria-valuemax={100}
           aria-valuenow={powerPercent}
           tabIndex={canInteract ? 0 : -1}
-          className={`relative w-16 h-[240px] rounded-xl bg-slate-100 border border-slate-200 overflow-hidden touch-none select-none transition-shadow ${
+          className={`relative w-14 h-[156px] rounded-xl bg-slate-100 border border-slate-200 overflow-hidden touch-none select-none transition-shadow ${
             canInteract
               ? 'cursor-ns-resize hover:border-emerald-500/60 hover:shadow-inner'
               : 'opacity-60 cursor-not-allowed'
@@ -340,8 +340,8 @@ export const PowerStrikeBar: React.FC<PowerStrikeBarProps> = ({
         </span>
       </button>
 
-      <p className="text-[11px] text-slate-500 text-center mt-2 leading-snug">
-        Hold longer or drag bar higher for a faster spin. Spacebar works too.
+      <p className="text-[11px] text-slate-500 text-center mt-1.5 leading-snug">
+        Drag up or hold Spacebar.
       </p>
     </div>
   );
