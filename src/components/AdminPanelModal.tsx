@@ -124,15 +124,23 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   >('all');
   const [visibleRows, setVisibleRows] = useState(100);
 
-  // Sync draft when modal opens or active month changes
+  const wasOpenRef = React.useRef(false);
+  const prevMonthRef = React.useRef(activeMonthKey);
+
+  // Sync draft only when modal opens or active month changes (never clobber edits while open)
   useEffect(() => {
-    if (isOpen) {
+    const justOpened = isOpen && !wasOpenRef.current;
+    const monthChanged = isOpen && prevMonthRef.current !== activeMonthKey;
+    wasOpenRef.current = isOpen;
+    prevMonthRef.current = activeMonthKey;
+
+    if (justOpened || monthChanged) {
       setDraftConfig(config);
       const nextT: RoundTargets = {
         prize: roundTargets.prize,
         consolation_non_comers: roundTargets.consolation_non_comers,
-        consolation_present: roundTargets.consolation_present,
-        presentWheelLimit: roundTargets.presentWheelLimit || 50,
+        consolation_present: Math.min(100, roundTargets.consolation_present),
+        presentWheelLimit: Math.min(100, roundTargets.presentWheelLimit || 50),
       };
       setDraftTargets(nextT);
       setTargetInputs({
@@ -189,7 +197,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
   const handleLoginSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (username.trim() === 'Peri' && password === 'Peri@007') {
+    if (username.trim() === 'Pcpl' && password === 'Pcpl@123') {
       setAuthError('');
       setUsername('');
       setPassword('');
@@ -202,8 +210,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const parseClampedTargets = (): RoundTargets => {
     const p = Math.max(1, Math.min(200, Number.parseInt(targetInputs.prize, 10) || 1));
     const nc = Math.max(0, Math.min(500, Number.parseInt(targetInputs.consolation_non_comers, 10) || 0));
-    const pr = Math.max(0, Math.min(75, Number.parseInt(targetInputs.consolation_present, 10) || 0));
-    const pwl = Math.max(1, Math.min(75, Number.parseInt(targetInputs.presentWheelLimit, 10) || 50));
+    const pr = Math.max(0, Math.min(100, Number.parseInt(targetInputs.consolation_present, 10) || 0));
+    const pwl = Math.max(1, Math.min(100, Number.parseInt(targetInputs.presentWheelLimit, 10) || 50));
     return {
       prize: p,
       consolation_non_comers: nc,
@@ -212,7 +220,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     };
   };
 
-  const handleSaveNow = (closeAfter = false) => {
+  const handleSaveNow = (closeAfter = true) => {
     const parsedTargets = parseClampedTargets();
     setDraftTargets(parsedTargets);
     setTargetInputs({
@@ -680,14 +688,14 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                           if (raw !== '') {
                             setDraftTargets((prev) => ({
                               ...prev,
-                              consolation_present: Math.min(75, Math.max(0, Number(raw))),
+                              consolation_present: Math.min(100, Math.max(0, Number(raw))),
                             }));
                           }
                           setHasUnsavedChanges(true);
                           setJustSavedBanner(false);
                         }}
                         onBlur={() => {
-                          const val = Math.max(0, Math.min(75, Number.parseInt(targetInputs.consolation_present, 10) || 0));
+                          const val = Math.max(0, Math.min(100, Number.parseInt(targetInputs.consolation_present, 10) || 0));
                           setTargetInputs((prev) => ({ ...prev, consolation_present: String(val) }));
                           setDraftTargets((prev) => ({ ...prev, consolation_present: val }));
                         }}
@@ -708,24 +716,24 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                           if (raw !== '') {
                             setDraftTargets((prev) => ({
                               ...prev,
-                              presentWheelLimit: Math.min(75, Math.max(1, Number(raw))),
+                              presentWheelLimit: Math.min(100, Math.max(1, Number(raw))),
                             }));
                           }
                           setHasUnsavedChanges(true);
                           setJustSavedBanner(false);
                         }}
                         onBlur={() => {
-                          const val = Math.max(1, Math.min(75, Number.parseInt(targetInputs.presentWheelLimit, 10) || 50));
+                          const val = Math.max(1, Math.min(100, Number.parseInt(targetInputs.presentWheelLimit, 10) || 50));
                           setTargetInputs((prev) => ({ ...prev, presentWheelLimit: String(val) }));
                           setDraftTargets((prev) => ({ ...prev, presentWheelLimit: val }));
                         }}
-                        placeholder="1 - 75"
+                        placeholder="1 - 100"
                         className="w-full px-2.5 py-1.5 text-xs bg-amber-50/70 border border-amber-300 rounded-lg font-mono font-bold text-amber-900 tabular-nums"
                       />
                     </div>
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    Present Wheel (N): type e.g. <strong>19</strong> or <strong>10</strong> (Max 75) to display numbers <strong>1 to N</strong> on Round 3&apos;s big spinning wheel.
+                    Present Wheel (N): type e.g. <strong>19</strong> or <strong>100</strong> (Max 100) to display numbers <strong>1 to N</strong> on Round 3&apos;s big spinning wheel.
                   </p>
                 </div>
               </div>
@@ -1003,7 +1011,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => handleSaveNow(false)}
+              onClick={() => handleSaveNow(true)}
               className={`px-5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                 hasUnsavedChanges
                   ? 'bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm'

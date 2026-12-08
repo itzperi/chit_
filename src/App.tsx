@@ -69,11 +69,11 @@ function normalizeLotTargets(targets?: Partial<RoundTargets>): RoundTargets {
       targets?.consolation_non_comers ?? DEFAULT_ROUND_TARGETS.consolation_non_comers
     ),
     consolation_present: Math.min(
-      75,
+      100,
       Math.max(0, targets?.consolation_present ?? DEFAULT_ROUND_TARGETS.consolation_present)
     ),
     presentWheelLimit: Math.min(
-      75,
+      100,
       Math.max(1, targets?.presentWheelLimit ?? DEFAULT_ROUND_TARGETS.presentWheelLimit)
     ),
   };
@@ -118,7 +118,7 @@ const ROUND_META: Record<DrawRoundType, { title: string; shortLabel: string }> =
   },
   consolation_present: {
     title: 'Consolation Prize — Present Members',
-    shortLabel: '3. Consolation — Present (Max 75)',
+    shortLabel: '3. Consolation — Present (Max 100)',
   },
 };
 
@@ -687,7 +687,7 @@ export default function App() {
         }}
       />
 
-      {/* Admin Panel Modal (Peri / Peri@007) — Houses ALL Admin Operations + Save */}
+      {/* Admin Panel Modal (Pcpl / Pcpl@123) — Houses ALL Admin Operations + Save */}
       <AdminPanelModal
         isOpen={isAdminModalOpen}
         isAuthenticated={isAdminAuthenticated}

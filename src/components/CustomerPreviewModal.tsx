@@ -63,7 +63,7 @@ export const CustomerPreviewModal: React.FC<CustomerPreviewModalProps> = ({
     },
     {
       key: 'consolation_present' as DrawRoundType,
-      title: '3. Consolation — Present (Max 75)',
+      title: '3. Consolation — Present (Max 100)',
       count: summaryCounts.presentCount,
       target: roundTargets.consolation_present,
       available: Math.max(0, (roundTargets.presentWheelLimit || 50) - summaryCounts.presentCount),

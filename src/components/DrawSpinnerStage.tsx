@@ -114,65 +114,6 @@ function createBubbleSprite(hue: number): HTMLCanvasElement {
   return off;
 }
 
-function drawHighlightedBigSoapBubble(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  r: number,
-  label: string
-) {
-  ctx.save();
-  ctx.shadowColor = 'rgba(16, 185, 129, 0.52)';
-  ctx.shadowBlur = 28;
-
-  const sphereGrad = ctx.createRadialGradient(
-    x - r * 0.28,
-    y - r * 0.28,
-    r * 0.08,
-    x,
-    y,
-    r
-  );
-  sphereGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
-  sphereGrad.addColorStop(0.45, 'rgba(209, 250, 229, 0.82)');
-  sphereGrad.addColorStop(0.78, 'rgba(16, 185, 129, 0.65)');
-  sphereGrad.addColorStop(0.94, 'rgba(245, 158, 11, 0.92)');
-  sphereGrad.addColorStop(1, 'rgba(255, 255, 255, 0.98)');
-
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fillStyle = sphereGrad;
-  ctx.fill();
-
-  ctx.shadowBlur = 0;
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = 'rgba(245, 158, 11, 0.98)';
-  ctx.stroke();
-
-  ctx.save();
-  ctx.translate(x - r * 0.34, y - r * 0.34);
-  ctx.rotate(-Math.PI / 4);
-  ctx.beginPath();
-  ctx.ellipse(0, 0, r * 0.28, r * 0.13, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-  ctx.fill();
-  ctx.restore();
-
-  ctx.beginPath();
-  ctx.arc(x + r * 0.38, y + r * 0.38, Math.max(2, r * 0.1), 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
-  ctx.fill();
-
-  const fontSize = Math.max(20, Math.round(r * 0.45));
-  ctx.font = `800 ${fontSize}px "JetBrains Mono", monospace`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#064E3B';
-  ctx.fillText(label, x, y + 1);
-
-  ctx.restore();
-}
-
 export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
   roundType,
   roundTitle,
@@ -214,7 +155,6 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
   const rafRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number>(0);
   const clockRef = useRef<number>(0);
-  const spinProgressRef = useRef<number>(0);
   const settleTimeoutRef = useRef<number | null>(null);
   const seqTickStepRef = useRef<number>(0);
   const lastSeqAdvanceRef = useRef<number>(0);
@@ -486,25 +426,6 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
       ctx.fillText(activeNumber, bx, by + 0.5);
     }
 
-    // 3) When the result is close, grow the chosen winning 3D soap bubble BIG!
-    const progress = spinProgressRef.current;
-    if (isSpinningRef.current && chosenWinnerRef.current && progress >= 0.54) {
-      const growT = Math.min(1, (progress - 0.54) / 0.36);
-      const easeOutBack =
-        growT < 1
-          ? 1 + 2.1 * Math.pow(growT - 1, 3) + 1.1 * Math.pow(growT - 1, 2)
-          : 1;
-      const bigR = Math.max(18, Math.min(76, 18 + 54 * easeOutBack));
-      const floatLift = Math.sin(t * 6 + now * 0.001) * 3;
-      drawHighlightedBigSoapBubble(
-        ctx,
-        cx,
-        cy - 4 + floatLift,
-        bigR,
-        chosenWinnerRef.current.chitNo
-      );
-    }
-
     ctx.restore();
   }, []);
 
@@ -569,7 +490,17 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
         ctx.rotate(start + slice / 2);
         ctx.fillStyle = isLightSlice ? '#0F172A' : '#FFFFFF';
         const fontSize =
-          count <= 12 ? 18 : count <= 22 ? 15 : count <= 36 ? 12 : count <= 55 ? 10 : 8.5;
+          count <= 12
+            ? 18
+            : count <= 22
+            ? 15
+            : count <= 36
+            ? 12
+            : count <= 55
+            ? 10
+            : count <= 75
+            ? 8.5
+            : 7.5;
         ctx.font = `800 ${fontSize}px "JetBrains Mono", monospace`;
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
@@ -680,7 +611,6 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
         const elapsedMs = now - spinStartTimeRef.current;
         const durationMs = Math.max(1500, spinDurationMsRef.current);
         const t = Math.min(1, elapsedMs / durationMs);
-        spinProgressRef.current = t;
 
         const ease = 1 - Math.pow(1 - t, 3.4);
         const prevAngle = angleRef.current;
@@ -691,9 +621,7 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
         if (!isPresentRound && activePool.length > 0 && now - lastShuffleTickRef.current >= 90) {
           lastShuffleTickRef.current = now;
           const pick = activePool[getCryptoRandomIndex(activePool.length)];
-          setRollingChitNo(
-            t >= 0.72 && chosenWinnerRef.current ? chosenWinnerRef.current.chitNo : pick.chitNo
-          );
+          setRollingChitNo(pick.chitNo);
         }
 
         if (t >= 1) {
@@ -713,7 +641,6 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
           if (winner) {
             if (settleTimeoutRef.current !== null) window.clearTimeout(settleTimeoutRef.current);
             settleTimeoutRef.current = window.setTimeout(() => {
-              spinProgressRef.current = 0;
               onSpinEnd(winner, spinMetaRef.current);
             }, isPresentRound ? 180 : 320);
           }
@@ -805,7 +732,6 @@ export const DrawSpinnerStage: React.FC<DrawSpinnerStageProps> = ({
       targetAngleRef.current = targetAngle;
       spinStartTimeRef.current = performance.now();
       spinDurationMsRef.current = durationMs;
-      spinProgressRef.current = 0;
 
       isSpinningRef.current = true;
       isHoldShufflingRef.current = false;
